@@ -518,16 +518,19 @@ if MOCK_TARGET_STATES=draining \
 fi
 assert_contains "$draining_output" "The load balancer has no healthy targets."
 
-# Given a planned deployment requests task revision 42.
-run_command "$plan_calls" netrias staging plan >/dev/null
-# When ECS starts revision 42 and rolls back to healthy revision 41.
-if MOCK_ROLLBACK=1 run_command "$TEST_ROOT/rollback" netrias staging deploy >"$TEST_ROOT/rollback.log" 2>&1; then
+# Given an image with a passing scan is planned for BDF staging task revision 42.
+rollback_calls="$TEST_ROOT/rollback"
+run_bdf_staging "$rollback_calls" plan >/dev/null
+# When the deploy starts ECS revision 42 and ECS rolls back to healthy revision 41.
+if MOCK_ROLLBACK=1 run_bdf_staging "$rollback_calls" deploy >"$TEST_ROOT/rollback.log" 2>&1; then
   fail_test "A rolled-back release reported success"
 fi
-# Then deployment stops with an incomplete receipt before checking target health.
+# Then the checked digest reaches ECS and the rollout leaves an incomplete receipt.
+assert_before "$rollback_calls" "aws ecr describe-image-scan-findings" "application.tfplan"
+assert_contains "$rollback_calls" "-var=image_digest=$expected_digest"
 assert_contains "$TEST_ROOT/rollback.log" "rolled back"
-assert_absent "$TEST_ROOT/rollback" "aws elbv2 describe-target-health"
-python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["status"] == "in_progress"' "$TEST_ROOT/receipts/netrias-staging.json"
+assert_absent "$rollback_calls" "aws elbv2 describe-target-health"
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["status"] == "in_progress"' "$TEST_ROOT/receipts/bdf-staging.json"
 
 # Given an existing deployment manages workflow bucket versioning and runs an older app revision.
 versioning_handoff='{"resource_changes":[{"address":"aws_ecs_service.app","change":{"actions":["update"]}},{"address":"aws_ecs_task_definition.application","change":{"actions":["delete","create"]}},{"address":"aws_s3_bucket_versioning.workflow","change":{"actions":["forget"]}}]}'
