@@ -129,13 +129,21 @@ check_internal_plan() {
 }
 
 run_plan() {
-  local state_path plan_file
+  local state_path plan_file repository digest
+  local image_inputs=()
   python3 "$SCRIPT_DIR/deployment_receipt.py" invalidate --receipt "$RECEIPT"
   common_checks
   state_path="$(state_identity)"
+  if [[ "$TARGET_NAME/$STAGE_NAME" == "bdf/staging" && "$state_path" != "-" ]]; then
+    repository="$(ecr_repository_name)"
+    digest="$(python3 "$SCRIPT_DIR/check_ecr_image.py" "$repository" "$COMMIT" --resolve-only)"
+    if [[ -n "$digest" ]]; then
+      image_inputs+=("-var=image_digest=$digest")
+    fi
+  fi
   plan_file="$PLAN_DIR/forecast.tfplan"
   log "Creating a read-only deployment forecast for $TARGET_NAME/$STAGE_NAME"
-  create_saved_plan "$plan_file" -lock=false
+  create_saved_plan "$plan_file" -lock=false ${image_inputs[@]+"${image_inputs[@]}"}
   receipt_create "$state_path" "$plan_file.json"
   log "Plan saved: $RECEIPT"
   log "This is a bounded resource forecast. Deploy creates and checks fresh saved plans before each apply."
@@ -284,8 +292,16 @@ ensure_image() {
 
 apply_application() {
   local plan_file="$PLAN_DIR/application.tfplan"
+  local image_inputs=()
+  if [[ "$TARGET_NAME/$STAGE_NAME" == "bdf/staging" ]]; then
+    local repository digest
+    repository="$(ecr_repository_name)"
+    digest="$(python3 "$SCRIPT_DIR/check_ecr_image.py" "$repository" "$COMMIT")" ||
+      fail "The image scan did not pass. $(retry_instruction)"
+    image_inputs+=("-var=image_digest=$digest")
+  fi
   log "Planning the complete application"
-  create_saved_plan "$plan_file"
+  create_saved_plan "$plan_file" ${image_inputs[@]+"${image_inputs[@]}"}
   check_internal_plan "$plan_file.json" application
   log "Applying the displayed application saved plan"
   tofu -chdir="$INFRA_DIR" apply -input=false "$plan_file"

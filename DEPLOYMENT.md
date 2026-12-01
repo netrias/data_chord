@@ -510,6 +510,12 @@ and builds the exact commit in CodeBuild, applies the application plan, and
 waits for healthy ECS and load-balancer targets. The image tag is the full Git
 commit.
 
+For BDF staging, the application plan uses the exact digest from ECR. The
+deploy checks that digest before changing the running app, even when it reuses
+an existing image. It waits for a complete scan and starts a new scan when the
+last one is missing or more than 24 hours old. A critical finding or unusable
+scan blocks deployment. High findings are reported for release review.
+
 If the command changes AWS and then stops, run
 `AWS_PROFILE=example-admin just plan example staging` again before you retry
 the deployment.
