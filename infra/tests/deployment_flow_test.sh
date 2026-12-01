@@ -108,11 +108,20 @@ case "${1:-} ${2:-}" in
     ;;
   "ecr describe-images")
     if [[ -f "$MOCK_IMAGE_FILE" ]]; then
-      printf '{}\n'
+      if [[ "$*" == *imageDetails* ]]; then
+        printf 'sha256:%064d\n' 1
+      else
+        printf '{}\n'
+      fi
     else
       printf 'ImageNotFoundException\n' >&2
       exit 254
     fi
+    ;;
+  "ecr describe-image-scan-findings")
+    timestamp="$(python3 -c 'from datetime import datetime, timezone; print(datetime.now(timezone.utc).isoformat())')"
+    printf '{"imageId":{"imageDigest":"sha256:%064d"},"imageScanStatus":{"status":"COMPLETE"},"imageScanFindings":{"imageScanCompletedAt":"%s","findingSeverityCounts":{"CRITICAL":%s,"HIGH":7}}}\n' \
+      1 "$timestamp" "${MOCK_SCAN_CRITICAL:-0}"
     ;;
   "codebuild start-build")
     if [[ "${MOCK_CODEBUILD_START_FAILURE:-0}" == "1" ]]; then
@@ -466,6 +475,37 @@ assert_absent "$deploy_calls" "-target=aws_s3_bucket_versioning.managed_workflow
 assert_absent "$deploy_calls" "sleep 900"
 assert_absent "$deploy_calls" "-auto-approve"
 assert_absent "$deploy_calls" "uv run"
+assert_absent "$deploy_calls" "aws ecr describe-image-scan-findings"
+
+run_bdf_staging() {
+  MOCK_ACCOUNT=084828580051 \
+    MOCK_ROLE_NAME=bdf-datachord-deployer \
+    MOCK_DEPLOYER_BOUNDARY_ARN=arn:aws:iam::084828580051:policy/bdf-datachord-deployer-boundary \
+    MOCK_APPLICATION_BOUNDARY_ARN=arn:aws:iam::084828580051:policy/bdf-datachord-application-role-boundary \
+    run_command "$1" bdf staging "$2"
+}
+
+# Given an existing BDF staging image has high findings and zero critical findings.
+bdf_scan_calls="$TEST_ROOT/bdf-scan-calls"
+run_bdf_staging "$bdf_scan_calls" plan >/dev/null
+# When the operator deploys the commit with the existing image.
+run_bdf_staging "$bdf_scan_calls" deploy >/dev/null
+# Then the exact digest is checked before OpenTofu plans the application, and ECS uses that digest.
+expected_digest="$(printf 'sha256:%064d' 1)"
+assert_absent "$bdf_scan_calls" "aws codebuild start-build"
+assert_before "$bdf_scan_calls" "aws ecr describe-image-scan-findings" "application.tfplan"
+assert_contains "$bdf_scan_calls" "--image-id imageDigest=$expected_digest"
+assert_contains "$bdf_scan_calls" "-var=image_digest=$expected_digest"
+
+# Given an existing BDF staging image has a critical finding.
+run_bdf_staging "$bdf_scan_calls" plan >/dev/null
+# When the operator tries to deploy that commit.
+if MOCK_SCAN_CRITICAL=1 run_bdf_staging "$bdf_scan_calls" deploy >"$TEST_ROOT/bdf-scan-failure.log" 2>&1; then
+  fail_test "BDF staging accepted an image with a critical finding"
+fi
+# Then the deploy reports the finding and never plans or applies an application change.
+assert_contains "$TEST_ROOT/bdf-scan-failure.log" "1 critical"
+assert_absent "$bdf_scan_calls" "application.tfplan"
 
 # Given a stable ECS service has no healthy load-balancer target.
 run_command "$plan_calls" netrias staging plan >/dev/null
@@ -478,16 +518,19 @@ if MOCK_TARGET_STATES=draining \
 fi
 assert_contains "$draining_output" "The load balancer has no healthy targets."
 
-# Given a planned deployment requests task revision 42.
-run_command "$plan_calls" netrias staging plan >/dev/null
-# When ECS starts revision 42 and rolls back to healthy revision 41.
-if MOCK_ROLLBACK=1 run_command "$TEST_ROOT/rollback" netrias staging deploy >"$TEST_ROOT/rollback.log" 2>&1; then
+# Given an image with a passing scan is planned for BDF staging task revision 42.
+rollback_calls="$TEST_ROOT/rollback"
+run_bdf_staging "$rollback_calls" plan >/dev/null
+# When the deploy starts ECS revision 42 and ECS rolls back to healthy revision 41.
+if MOCK_ROLLBACK=1 run_bdf_staging "$rollback_calls" deploy >"$TEST_ROOT/rollback.log" 2>&1; then
   fail_test "A rolled-back release reported success"
 fi
-# Then deployment stops with an incomplete receipt before checking target health.
+# Then the checked digest reaches ECS and the rollout leaves an incomplete receipt.
+assert_before "$rollback_calls" "aws ecr describe-image-scan-findings" "application.tfplan"
+assert_contains "$rollback_calls" "-var=image_digest=$expected_digest"
 assert_contains "$TEST_ROOT/rollback.log" "rolled back"
-assert_absent "$TEST_ROOT/rollback" "aws elbv2 describe-target-health"
-python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["status"] == "in_progress"' "$TEST_ROOT/receipts/netrias-staging.json"
+assert_absent "$rollback_calls" "aws elbv2 describe-target-health"
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["status"] == "in_progress"' "$TEST_ROOT/receipts/bdf-staging.json"
 
 # Given an existing deployment manages workflow bucket versioning and runs an older app revision.
 versioning_handoff='{"resource_changes":[{"address":"aws_ecs_service.app","change":{"actions":["update"]}},{"address":"aws_ecs_task_definition.application","change":{"actions":["delete","create"]}},{"address":"aws_s3_bucket_versioning.workflow","change":{"actions":["forget"]}}]}'

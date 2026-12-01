@@ -177,6 +177,17 @@ variable "image_tag" {
   }
 }
 
+variable "image_digest" {
+  description = "Exact ECR digest approved for the BDF staging application plan."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.image_digest == null || can(regex("^sha256:[0-9a-f]{64}$", var.image_digest))
+    error_message = "image_digest must be a SHA-256 image digest."
+  }
+}
+
 variable "target_group_deregistration_delay_seconds" {
   description = "Seconds the target group waits before deregistered targets stop receiving traffic."
   type        = number

@@ -110,9 +110,9 @@ resource "aws_ecs_task_definition" "application" {
   ]
 
   container_definitions = jsonencode([
-    {
+    merge({
       name      = "app"
-      image     = "${aws_ecr_repository.app.repository_url}:${var.image_tag}"
+      image     = var.image_digest == null ? "${aws_ecr_repository.app.repository_url}:${var.image_tag}" : "${aws_ecr_repository.app.repository_url}@${var.image_digest}"
       essential = true
       portMappings = [{
         containerPort = 8000
@@ -195,7 +195,9 @@ resource "aws_ecs_task_definition" "application" {
         retries     = 3
         startPeriod = 30
       }
-    }
+      }, var.deployment_target == "bdf" && var.environment == "staging" ? {
+      linuxParameters = { capabilities = { drop = ["ALL"] } }
+    } : {})
   ])
 
   tags = local.common_tags

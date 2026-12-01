@@ -4,10 +4,13 @@ FROM ghcr.io/astral-sh/uv:0.13.4 AS uv
 
 FROM public.ecr.aws/docker/library/python:3.13-slim-bookworm AS base
 
-# DLA-4845-1: refresh OS trust and reject stale CA packages.
+# Apply the Bookworm security updates for CA trust, PAM and zlib.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --only-upgrade --no-install-recommends libpam0g libpam-modules libpam-modules-bin libpam-runtime zlib1g \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" ge '20250419~deb12u2' \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libpam0g)" ge '1.5.2-6+deb12u3' \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge '1:1.2.13.dfsg-1+deb12u1' \
     && rm -rf /var/lib/apt/lists/*
 # uv owns build isolation; the application does not need the base image's
 # installers, whose vendored trust bundles may lag behind system certificates.

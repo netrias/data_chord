@@ -84,6 +84,12 @@ mock_provider "aws" {
       arn = "arn:aws:ecs:us-east-2:084828580051:service/data-chord-qa/data-chord-qa"
     }
   }
+
+  mock_resource "aws_ecr_repository" {
+    defaults = {
+      repository_url = "084828580051.dkr.ecr.us-east-2.amazonaws.com/data-chord-test"
+    }
+  }
 }
 
 variables {
@@ -116,6 +122,45 @@ run "task_role_defaults_to_ecs_only" {
       }]
     }
     error_message = "The default task role must trust ECS tasks only."
+  }
+}
+
+run "bdf_staging_pins_the_checked_image_and_drops_capabilities" {
+  # Given the BDF staging deployment has an approved image digest.
+  variables {
+    environment  = "staging"
+    image_digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+
+  # When OpenTofu renders the ECS task.
+  command = plan
+
+  # Then the task pulls exactly that digest and drops all Linux capabilities.
+  assert {
+    condition = (
+      endswith(jsondecode(aws_ecs_task_definition.application.container_definitions)[0].image, "@${var.image_digest}") &&
+      jsondecode(aws_ecs_task_definition.application.container_definitions)[0].linuxParameters.capabilities.drop == ["ALL"]
+    )
+    error_message = "BDF staging must pull the approved digest and drop all Linux capabilities."
+  }
+}
+
+run "bdf_production_retains_its_existing_container_configuration" {
+  # Given a BDF production deployment identifies its image by its commit tag.
+  variables {
+    environment = "prod"
+  }
+
+  # When OpenTofu renders the ECS task.
+  command = plan
+
+  # Then the task still pulls the commit tag with the existing capability settings.
+  assert {
+    condition = (
+      endswith(jsondecode(aws_ecs_task_definition.application.container_definitions)[0].image, ":${var.image_tag}") &&
+      lookup(jsondecode(aws_ecs_task_definition.application.container_definitions)[0], "linuxParameters", null) == null
+    )
+    error_message = "The staging image gate and capability changes must not alter BDF production."
   }
 }
 
