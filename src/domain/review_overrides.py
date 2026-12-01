@@ -386,7 +386,7 @@ class ReviewOverrides:
         ]
 
 
-def _stored_run_id(payload: Mapping) -> str | None:
+def _stored_run_id(payload: Mapping[str, object]) -> str | None:
     if "run_id" not in payload:
         return None
     value = payload["run_id"]

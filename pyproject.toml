@@ -85,6 +85,10 @@ typeCheckingMode = "standard"
 [tool.ty.src]
 include = ["src", "backend"]
 
+[tool.ty.rules]
+blanket-ignore-comment = "error"
+missing-type-argument = "error"
+
 [tool.bandit]
 exclude_dirs = ["tests"]
 skips = ["B101"]  # skip assert warnings (used in tests)

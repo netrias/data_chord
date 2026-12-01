@@ -10,7 +10,7 @@ import hashlib
 import json
 import logging
 import time
-from typing import Any, Protocol, get_args
+from typing import Any, Protocol, TypedDict, get_args
 
 import boto3
 
@@ -264,7 +264,21 @@ def _get_resource(region: str) -> Any:
     )
 
 
-def _serialize_column_result(result: ColumnResult) -> dict:
+class _CachedMatch(TypedDict):
+    cde_id: int | None
+    cde_key: str
+    rank: int
+    confidence: float
+    harmonization: str
+
+
+class _CachedColumnResult(TypedDict):
+    column_name: str
+    column_type: ColumnType
+    matches: list[_CachedMatch]
+
+
+def _serialize_column_result(result: ColumnResult) -> _CachedColumnResult:
     return {
         "column_name": result.column_name,
         "column_type": result.column_type,
@@ -281,7 +295,7 @@ def _serialize_column_result(result: ColumnResult) -> dict:
     }
 
 
-def _deserialize_column_result(data: dict) -> ColumnResult:
+def _deserialize_column_result(data: _CachedColumnResult) -> ColumnResult:
     """Deserialize a v4 cache row into a ColumnResult; raise if structurally invalid.
 
     Raises ``ValueError`` / ``KeyError`` / ``TypeError`` for any missing or
@@ -300,7 +314,6 @@ def _deserialize_column_result(data: dict) -> ColumnResult:
             f"Cached entry missing or invalid column_type: {raw_column_type!r}; "
             f"expected one of {_VALID_COLUMN_TYPES}."
         )
-    column_type: ColumnType = raw_column_type  # type: ignore[assignment]
 
     matches: list[CDEMatch] = []
     for m in data["matches"]:
@@ -319,4 +332,4 @@ def _deserialize_column_result(data: dict) -> ColumnResult:
                 harmonization=Harmonization(raw_harmonization),
             )
         )
-    return ColumnResult(column_name=data["column_name"], matches=matches, column_type=column_type)
+    return ColumnResult(column_name=data["column_name"], matches=matches, column_type=raw_column_type)
