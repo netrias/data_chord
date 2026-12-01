@@ -334,6 +334,31 @@ and install the private dependency. ECS reads the API
 key secret when it starts the application. Do not put a credential or secret
 value in an environment file.
 
+### Organization API keys
+
+Set `programmatic_api_key_registry_secret_name` on an environment to load a
+second AWS Secrets Manager secret alongside the existing API key. Its JSON
+contains a `signing_key` (32 random bytes encoded as lowercase hex) and a
+`keys` array. Each entry contains `organization_id`, `key_id` (both opaque,
+32-character lowercase hex IDs), and `key_sha256` (the lowercase SHA-256 of
+the issued API key). Generate each issued key from at least 32 random bytes.
+Keep the original plaintext credential and its existing secret in place.
+
+Keep the organization name, its stable ID, and each issued key's ID and
+secret in the approved password vault. Copy only fingerprints and IDs to the
+registry. Logs include the organization ID and key ID for authenticated API
+requests. Use the request ID to correlate application events. Legacy callers
+are labeled `legacy` and retain access to the workflows they already own.
+The container's structured request log omits query strings. Treat existing
+private load balancer access logs as sensitive because they can include signed
+artifact URLs before those URLs expire.
+
+To rotate a key, add a new entry with the same organization ID and a fresh
+key ID, roll the ECS tasks, and verify access to an existing job with the
+new key. Remove the old entry and roll the tasks again. Retired keys and
+their signed artifact links stop working after the old tasks have drained.
+Keep each organization ID stable and never reuse a retired key ID.
+
 ### Local access to staging AWS services
 
 A local `just app` against staging uses the staging application task role.

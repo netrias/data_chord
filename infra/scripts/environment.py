@@ -26,7 +26,12 @@ _FIELDS = {
     "region",
     "state_bucket_name",
 }
-_OPTIONAL_FIELDS = {"local_developer_role_arn", "existing_network", "reference_catalog"}
+_OPTIONAL_FIELDS = {
+    "local_developer_role_arn",
+    "existing_network",
+    "reference_catalog",
+    "programmatic_api_key_registry_secret_name",
+}
 _HANDOFF_FIELDS = {
     "account_id",
     "application_role_boundary_arn",
@@ -102,6 +107,7 @@ class Environment:
     local_developer_role_arn: str | None = None
     existing_network: ExistingNetwork | None = None
     reference_catalog: str = "legacy"
+    programmatic_api_key_registry_secret_name: str | None = None
 
     @property
     def partition(self) -> str:
@@ -145,6 +151,8 @@ class Environment:
         }
         if self.existing_network is not None:
             variables["existing_network"] = self.existing_network.document()
+        if self.programmatic_api_key_registry_secret_name is not None:
+            variables["programmatic_api_key_registry_secret_name"] = self.programmatic_api_key_registry_secret_name
         return variables
 
 
@@ -214,6 +222,9 @@ def load_environment(path: Path, target: str, stage: str) -> Environment:
         ),
         existing_network=_existing_network(document),
         reference_catalog=_string(document, "reference_catalog") if "reference_catalog" in document else "legacy",
+        programmatic_api_key_registry_secret_name=_optional_string(
+            document, "programmatic_api_key_registry_secret_name"
+        ),
     )
     _validate(environment)
     if environment.reference_catalog not in {"legacy", "prepare_flat", "flat"}:
@@ -287,6 +298,7 @@ def canonical_digest(environment: SelectedEnvironment) -> str:
                 "local_developer_role_arn": environment.local_developer_role_arn,
                 "reference_catalog": environment.reference_catalog,
                 "programmatic_api_key_secret_name": (environment.programmatic_api_key_secret_name),
+                "programmatic_api_key_registry_secret_name": environment.programmatic_api_key_registry_secret_name,
             }
         )
         if environment.existing_network is not None:
@@ -465,6 +477,10 @@ def _string(document: dict[str, object], key: str) -> str:
     if not isinstance(value, str) or not value:
         raise EnvironmentError(f"{key} must be a non-empty string")
     return value
+
+
+def _optional_string(document: dict[str, object], key: str) -> str | None:
+    return _string(document, key) if key in document else None
 
 
 def _field(environment: SelectedEnvironment, key: str) -> str:

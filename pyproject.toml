@@ -41,7 +41,7 @@ dev = [
     "pre-commit>=3.8",
     # transitive dep pin for security (CVE remediation)
     "filelock>=3.20.1",  # CVE-2025-68146 (via virtualenv/pre-commit)
-    "virtualenv>=21.14.12",  # patched pip seed; includes PYSEC-2026-4011 through PYSEC-2026-4014
+    "virtualenv>=21.14.13",  # PYSEC-2026-4402
     "vulture>=2.16",
     "types-lxml>=2026.2.16",
 ]
@@ -94,8 +94,8 @@ min_confidence = 100
 # This is an important supply-chain protection against newly published compromised packages.
 exclude-newer = "7 days"
 # Emergency CA fixes; preserve the age gate for all other packages.
-# Remove certifi/pip cutoffs on/after 2026-10-28 UTC and virtualenv on/after 2026-10-29 UTC.
-exclude-newer-package = { certifi = "2026-10-21T00:00:00Z", pip = "2026-10-21T00:00:00Z", virtualenv = "2026-10-22T00:00:00Z" }
+# Remove certifi/pip cutoffs on/after 2026-10-28 UTC.
+exclude-newer-package = { certifi = "2026-10-21T00:00:00Z", pip = "2026-10-21T00:00:00Z" }
 
 [tool.uv.sources]
 agent-experiment = { git = "https://github.com/netrias/agentic_harmonization.git", rev = "f8612dd31253a9f88e53237a201bcc6a3596a973" }

@@ -302,6 +302,40 @@ run "programmatic_api_uses_a_private_key_and_bypasses_browser_login" {
   }
 }
 
+run "programmatic_registry_uses_only_its_configured_secret" {
+  # Given an environment enables organization API keys alongside its existing key.
+  variables {
+    programmatic_api_key_registry_secret_name = "data-chord/qa/programmatic-api-key-registry"
+  }
+
+  override_data {
+    target = data.aws_secretsmanager_secret.programmatic_api_key_registry
+    values = {
+      arn = "arn:aws:secretsmanager:us-east-2:084828580051:secret:data-chord/qa/programmatic-api-key-registry"
+    }
+  }
+
+  # When the deployment plans the task definition and its execution role.
+  command = plan
+
+  # Then only the registry secret is added and the existing API key stays configured.
+  assert {
+    condition = (
+      data.aws_secretsmanager_secret.programmatic_api_key_registry[0].name == var.programmatic_api_key_registry_secret_name &&
+      jsondecode(aws_iam_role_policy.application_task_execution_programmatic_api_key_registry[0].policy).Statement == [{
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = data.aws_secretsmanager_secret.programmatic_api_key_registry[0].arn
+      }] &&
+      { for secret in jsondecode(aws_ecs_task_definition.application.container_definitions)[0].secrets : secret.name => secret.valueFrom } == {
+        DATA_CHORD_API_KEY          = data.aws_secretsmanager_secret.programmatic_api_key.arn
+        DATA_CHORD_API_KEY_REGISTRY = data.aws_secretsmanager_secret.programmatic_api_key_registry[0].arn
+      }
+    )
+    error_message = "The organization key registry must add access only to the configured secret."
+  }
+}
+
 run "reference_data_has_a_dedicated_durable_table" {
   command = plan
 

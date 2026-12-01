@@ -37,7 +37,7 @@ from src.domain.manifest import (
     ColumnMappingRecord,
     MappingAlternative,
 )
-from src.persistence.harmonization_job_store import HarmonizationJobState
+from src.persistence.harmonization_job_store import HarmonizationJobState, LoadedHarmonizationJob
 from src.programmatic_api.harmonization_payload import (
     HarmonizationPayloadTooLargeError,
     InvalidHarmonizationPayloadError,
@@ -53,6 +53,7 @@ from src.storage import (
     UnsupportedUploadError,
     UploadTooLargeError,
     UserContext,
+    WorkflowAccessDeniedError,
     WorkflowFile,
     WorkflowStorage,
 )
@@ -98,11 +99,7 @@ async def submit_harmonization(request: Request) -> HarmonizationSubmitResponse:
 async def get_harmonization_job(job_id: str, request: Request) -> HarmonizationJobResponse:
     workflow_id = _workflow_id_from_job_id(job_id)
     try:
-        loaded = dependencies.get_harmonization_job_service().get(
-            user=dependencies.get_user_context(),
-            file_id=workflow_id,
-            requested_job_id=job_id,
-        )
+        loaded = _owned_job(dependencies.get_user_context(), workflow_id, job_id)
     except (HarmonizationStartConflictError, HarmonizationWorkflowUnreadableError) as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -128,11 +125,7 @@ async def download_harmonization_artifact(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact not found.")
     workflow_id = _workflow_id_from_job_id(job_id)
     user = dependencies.get_user_context()
-    loaded = dependencies.get_harmonization_job_service().get(
-        user=user,
-        file_id=workflow_id,
-        requested_job_id=job_id,
-    )
+    loaded = _owned_job(user, workflow_id, job_id)
     if loaded is None or loaded.job.status is not HarmonizeStatus.SUCCEEDED:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact not found.")
     storage = dependencies.get_workflow_storage()
@@ -146,6 +139,17 @@ async def download_harmonization_artifact(
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def _owned_job(user: UserContext, workflow_id: DatasetWorkflowId, job_id: str) -> LoadedHarmonizationJob | None:
+    try:
+        return dependencies.get_harmonization_job_service().get(
+            user=user,
+            file_id=workflow_id,
+            requested_job_id=job_id,
+        )
+    except WorkflowAccessDeniedError:
+        return None
 
 
 def _application_request(
