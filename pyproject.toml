@@ -82,12 +82,20 @@ max-nested-blocks = 4
 pythonVersion = "3.13"
 typeCheckingMode = "standard"
 
+[tool.ty]
+baseline = "ty-baseline.json"
+
 [tool.ty.src]
 include = ["src", "backend"]
 
 [tool.ty.rules]
 blanket-ignore-comment = "error"
+disjoint-cast = "error"
+missing-override-decorator = "error"
 missing-type-argument = "error"
+truthiness-test-of-none-union = "error"
+unsound-assignment = "error"
+unsound-return = "error"
 
 [tool.bandit]
 exclude_dirs = ["tests"]
