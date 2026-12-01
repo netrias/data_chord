@@ -7,7 +7,7 @@ import io
 import json
 import tempfile
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -563,7 +563,7 @@ def _track_current_mappings(
 
 
 @contextmanager
-def _open_harmonized_path(storage: WorkflowStorage, user: UserContext, file_id: str) -> Iterator[Path]:
+def _open_harmonized_path(storage: WorkflowStorage, user: UserContext, file_id: str) -> Generator[Path]:
     with open_generated_artifact(storage, user, file_id, WorkflowFile.HARMONIZED_OUTPUT) as path:
         if path is None:
             raise HarmonizationNotReadyError(

@@ -230,6 +230,9 @@ jobs:
       - name: Run basedpyright
         run: npm run typecheck:py -- --level error src/
 
+      - name: Run ty
+        run: uv run --frozen --all-extras ty check --output-format github
+
   lint:
     if: >-
       github.event_name != 'pull_request' ||

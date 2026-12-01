@@ -1,6 +1,6 @@
 """Write dataset edits while preserving untouched native Excel cells and workbook parts."""
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -50,7 +50,7 @@ def write_tabular_changes(output: Path, source: Path, before: TabularDataset, af
 
 
 @contextmanager
-def _atomic_workbook(output: Path) -> Iterator[ZipFile]:
+def _atomic_workbook(output: Path) -> Generator[ZipFile]:
     with TemporaryDirectory(dir=output.parent) as directory:
         temporary = Path(directory) / "output.xlsx"
         with ZipFile(temporary, "w") as archive:

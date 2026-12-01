@@ -10,7 +10,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
@@ -157,7 +157,7 @@ def log_request(trace: RequestTrace) -> None:
 
 
 @contextmanager
-def performance_span(span_name: str) -> Iterator[None]:
+def performance_span(span_name: str) -> Generator[None]:
     """Log one safe, request-correlated component duration."""
     started_at = time.perf_counter()
     try:

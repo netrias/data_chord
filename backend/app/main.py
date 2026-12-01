@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 
@@ -211,7 +211,7 @@ class _RequestObservation:
 
 
 @contextmanager
-def _observe_request(request: Request) -> Iterator[_RequestObservation]:
+def _observe_request(request: Request) -> Generator[_RequestObservation]:
     request_id = request_id_from_header(request.headers.get(REQUEST_ID_HEADER))
     request.state.request_id = request_id
     token = bind_request_id(request_id)

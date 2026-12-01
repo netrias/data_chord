@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import cast
-
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import JSONResponse
 
@@ -99,9 +97,9 @@ def _response_from_manifest(
 
 def _harmonization_kind(value: str | None) -> HarmonizationKind:
     resolved = value or "harmonizable"
-    if resolved not in {"harmonizable", "no_permissible_values", "numeric"}:
+    if resolved not in ("harmonizable", "no_permissible_values", "numeric"):
         raise RecommendationUnavailableError("CDE recommendation returned invalid harmonization metadata")
-    return cast(HarmonizationKind, resolved)
+    return resolved
 
 
 __all__ = ["programmatic_api_router"]

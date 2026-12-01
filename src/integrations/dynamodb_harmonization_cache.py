@@ -101,7 +101,7 @@ def _entry_from_item(
     try:
         entry = HarmonizationCacheEntry(
             key=requested_key,
-            matched_value=cast(str | None, raw_match),
+            matched_value=raw_match,
             match_fidelity=MatchFidelity(_required_string(item, "match_fidelity")),
         )
     except ValueError as exc:
