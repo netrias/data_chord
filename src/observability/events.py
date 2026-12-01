@@ -20,6 +20,7 @@ from types import TracebackType
 from typing import Final
 from uuid import uuid4
 
+from src.auth.programmatic import ProgrammaticIdentity
 from src.domain.dataset_workflow_ids import DATASET_WORKFLOW_ID_PATTERN
 from src.storage import UserContext
 
@@ -69,6 +70,7 @@ class RequestTrace:
     duration_ms: int
     request_id: str
     user_id: str | None
+    programmatic: ProgrammaticIdentity | None = None
 
 
 @dataclass(frozen=True)
@@ -139,18 +141,19 @@ def elapsed_ms(started_at: float) -> int:
 
 
 def log_request(trace: RequestTrace) -> None:
-    _logger.info(
-        "HTTP request completed",
-        extra={
-            "event_name": "http.request.completed",
-            "request_id": trace.request_id,
-            "method": trace.method,
-            "path": trace.path,
-            "status_code": trace.status_code,
-            "duration_ms": trace.duration_ms,
-            "user_id": trace.user_id,
-        },
-    )
+    extra: dict[str, object] = {
+        "event_name": "http.request.completed",
+        "request_id": trace.request_id,
+        "method": trace.method,
+        "path": trace.path,
+        "status_code": trace.status_code,
+        "duration_ms": trace.duration_ms,
+        "user_id": trace.user_id,
+    }
+    if trace.programmatic is not None:
+        extra["organization_id"] = trace.programmatic.organization_id
+        extra["key_id"] = trace.programmatic.key_id
+    _logger.info("HTTP request completed", extra=extra)
 
 
 @contextmanager
@@ -235,12 +238,8 @@ def log_api_request_failed(
                 "validation_error_locations": [
                     _validation_error_location(error.get("loc")) for error in validation_errors
                 ],
-                "validation_error_types": [
-                    _validation_error_text(error.get("type")) for error in validation_errors
-                ],
-                "validation_error_messages": [
-                    _validation_error_text(error.get("msg")) for error in validation_errors
-                ],
+                "validation_error_types": [_validation_error_text(error.get("type")) for error in validation_errors],
+                "validation_error_messages": [_validation_error_text(error.get("msg")) for error in validation_errors],
             }
         )
     if error_detail is not None:

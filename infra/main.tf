@@ -17,6 +17,11 @@ data "aws_secretsmanager_secret" "programmatic_api_key" {
   name = var.programmatic_api_key_secret_name
 }
 
+data "aws_secretsmanager_secret" "programmatic_api_key_registry" {
+  count = var.programmatic_api_key_registry_secret_name == null ? 0 : 1
+  name  = var.programmatic_api_key_registry_secret_name
+}
+
 locals {
   name_prefix          = "data-chord-${var.environment}"
   deployment_prefix    = "datachord/${var.deployment_target}/${var.environment}"

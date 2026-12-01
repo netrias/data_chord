@@ -16,13 +16,18 @@ from starlette.responses import FileResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from backend.app.error_handlers import register_api_error_handlers
-from src.auth.user_context import (
+from src.auth.programmatic import (
     InvalidProgrammaticApiKeyError,
-    InvalidUserContextError,
     ProgrammaticApiNotConfiguredError,
+    ProgrammaticIdentity,
+    validate_programmatic_registry,
+)
+from src.auth.user_context import (
+    InvalidUserContextError,
     bind_programmatic_artifact_user_context,
     bind_programmatic_user_context,
     bind_user_context,
+    current_programmatic_identity,
     current_user_context,
     is_programmatic_artifact_path,
     reset_user_context,
@@ -132,6 +137,7 @@ def create_app() -> FastAPI:
     from src.settings import validate_required_config
 
     validate_required_config()
+    validate_programmatic_registry()
     from src.app.dependencies import validate_runtime_services
 
     validate_runtime_services()
@@ -201,6 +207,7 @@ class _RequestObservation:
     started_at: float
     status_code: int = 500
     user_id: str | None = None
+    programmatic: ProgrammaticIdentity | None = None
 
 
 @contextmanager
@@ -221,6 +228,7 @@ def _observe_request(request: Request) -> Iterator[_RequestObservation]:
                     duration_ms=elapsed_ms(observation.started_at),
                     request_id=request_id,
                     user_id=observation.user_id,
+                    programmatic=observation.programmatic,
                 )
             )
         reset_request_id(token)
@@ -239,6 +247,7 @@ async def _authenticated_response(
         return _identity_error_response(request, exc)
     try:
         observation.user_id = current_user_context().user_id
+        observation.programmatic = current_programmatic_identity()
         return await call_next(request)
     finally:
         reset_user_context(token)

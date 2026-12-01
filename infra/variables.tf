@@ -146,6 +146,12 @@ variable "programmatic_api_key_secret_name" {
   }
 }
 
+variable "programmatic_api_key_registry_secret_name" {
+  description = "Optional Secrets Manager name for organization API key fingerprints and artifact signing."
+  type        = string
+  default     = null
+}
+
 variable "application_repository_url" {
   description = "HTTPS Git repository that CodeBuild checks out."
   type        = string

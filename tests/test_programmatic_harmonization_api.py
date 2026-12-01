@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import hashlib
 import json
 import shutil
 from collections.abc import Generator
@@ -12,6 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock
+from urllib.parse import parse_qs, urlsplit
 
 import pyarrow.parquet as pq
 import pytest
@@ -28,6 +30,7 @@ from src.domain.dataset_workflow_ids import dataset_workflow_id_from_string
 from src.domain.harmonization import HarmonizeStatus
 from src.domain.manifest import ColumnMappingManifest, ColumnMappingRecord, MappingAlternative
 from src.integrations.harmonize import HarmonizeResult
+from src.observability.events import JsonLogFormatter
 from src.persistence.manifest_schema import get_manifest_schema
 from src.persistence.workflow_state_store import load_workflow_state
 from src.storage import (
@@ -111,16 +114,96 @@ def _harmonization_payload(
 async def _wait_for_terminal_job(
     app_client: AsyncClient,
     job_id: str,
+    api_key: str = _API_KEY,
 ) -> Response:
     for _ in range(100):
         response = await app_client.get(
             f"/api/v1/jobs/{job_id}",
-            headers={"x-api-key": _API_KEY},
+            headers={"x-api-key": api_key},
         )
+        assert response.status_code == 200, response.text
         if response.json()["status"] != "QUEUED":
             return response
         await asyncio.sleep(0.01)
     raise AssertionError("harmonization job did not reach a terminal state")
+
+
+async def test_organization_keys_share_own_artifacts_and_log_only_ids(
+    app_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Given two keys in one organization, another organization's key, and the legacy caller.
+    monkeypatch.setenv("DATA_CHORD_API_KEY", _API_KEY)
+    organization_id = "a" * 32
+    primary_id, replacement_id, outsider_id = (character * 32 for character in "bcd")
+    primary_key, replacement_key, outsider_key = (f"test-only-key-{label}" for label in ("one", "two", "three"))
+    entries = [
+        {
+            "organization_id": owner,
+            "key_id": key_id,
+            "key_sha256": hashlib.sha256(key.encode()).hexdigest(),
+        }
+        for owner, key_id, key in (
+            (organization_id, primary_id, primary_key),
+            (organization_id, replacement_id, replacement_key),
+            ("f" * 32, outsider_id, outsider_key),
+        )
+    ]
+    registry = {"signing_key": "e" * 64, "keys": entries}
+    monkeypatch.setenv("DATA_CHORD_API_KEY_REGISTRY", json.dumps(registry))
+    caplog.set_level("INFO", logger="src.observability.events")
+
+    # When the first key submits a job and each caller attempts to access its result.
+    submitted = await app_client.post(
+        "/api/v1/jobs/harmonize",
+        headers={"content-type": "application/octet-stream", "x-api-key": primary_key},
+        content=_harmonization_payload(),
+    )
+    assert submitted.status_code == 202, submitted.text
+    job_id = submitted.json()["job_id"]
+    primary = await _wait_for_terminal_job(app_client, job_id, primary_key)
+    replacement = await _wait_for_terminal_job(app_client, job_id, replacement_key)
+    job_url = f"/api/v1/jobs/{job_id}"
+    outsider = await app_client.get(job_url, headers={"x-api-key": outsider_key})
+    legacy = await app_client.get(job_url, headers={"x-api-key": _API_KEY})
+
+    # Then both keys for the owner can download the output and the other callers see no job.
+    assert primary.json()["status"] == replacement.json()["status"] == "SUCCEEDED"
+    assert outsider.status_code == legacy.status_code == 404
+    assert outsider.json() == legacy.json() == {"detail": GENERIC_API_ERROR_DETAIL}
+    for response, key_id in ((primary, primary_id), (replacement, replacement_id)):
+        url = response.json()["final_url"]
+        assert parse_qs(urlsplit(url).query)["key_id"] == [key_id]
+        downloaded = await app_client.get(url)
+        assert downloaded.status_code == 200 and downloaded.content == b"diagnosis\nLung\n"
+    manifest = await app_client.get(replacement.json()["manifest_url"])
+    assert manifest.status_code == 200 and manifest.content[:4] == b"PAR1"
+
+    # When the original credential is removed and its signed link is replayed or retagged.
+    registry["keys"] = entries[1:]
+    monkeypatch.setenv("DATA_CHORD_API_KEY_REGISTRY", json.dumps(registry))
+    retired = await app_client.get(job_url, headers={"x-api-key": primary_key})
+    signed_url = primary.json()["final_url"]
+    retired_link = await app_client.get(signed_url)
+    retagged_link = await app_client.get(signed_url.replace(primary_id, replacement_id))
+    replacement_after_rotation = await app_client.get(job_url, headers={"x-api-key": replacement_key})
+
+    # Then revocation preserves the organization's job, and logs identify calls without credential material.
+    assert retired.status_code == retired_link.status_code == retagged_link.status_code == 401
+    assert replacement_after_rotation.status_code == 200
+    submit_id = submitted.headers["X-Request-ID"]
+    log = next(
+        json.loads(JsonLogFormatter().format(record))
+        for record in caplog.records
+        if record.getMessage() == "HTTP request completed" and getattr(record, "request_id", None) == submit_id
+    )
+    assert (log["organization_id"], log["key_id"], log["path"]) == (
+        organization_id,
+        primary_id,
+        "/api/v1/jobs/harmonize",
+    )
+    assert all(value not in json.dumps(log) for value in (primary_key, entries[0]["key_sha256"], "e" * 64))
 
 
 async def test_pinned_netrias_client_completes_local_service_round_trip(
@@ -709,6 +792,7 @@ async def test_harmonization_api_has_no_unversioned_alias(
 
     # Then: no compatibility route exists.
     assert response.status_code == 404
+
 
 async def test_harmonization_api_reports_model_retirement_on_poll(
     app_client: AsyncClient, mock_netrias_client: MagicMock, monkeypatch: pytest.MonkeyPatch
