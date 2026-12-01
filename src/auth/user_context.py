@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
 from starlette.datastructures import Headers, QueryParams
 
 from src.auth.programmatic import (
+    PROGRAMMATIC_ORGANIZATION_OWNER_PREFIX,
     InvalidProgrammaticApiKeyError,
     ProgrammaticIdentity,
     authenticate_artifact,
@@ -75,7 +76,10 @@ def current_programmatic_identity() -> ProgrammaticIdentity | None:
 
 
 def bind_user_context(headers: Headers) -> Token[_RequestIdentity | None]:
-    return _current_user.set(_RequestIdentity(_user_context_from_headers(headers)))
+    user = _user_context_from_headers(headers)
+    if user.user_id.startswith(PROGRAMMATIC_ORGANIZATION_OWNER_PREFIX):
+        raise InvalidUserContextError("Browser identity conflicts with a programmatic organization")
+    return _current_user.set(_RequestIdentity(user))
 
 
 def _bind_programmatic_identity(identity: ProgrammaticIdentity) -> Token[_RequestIdentity | None]:

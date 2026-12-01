@@ -23,6 +23,7 @@ _ID = re.compile(r"[a-f0-9]{32}")
 _DIGEST = re.compile(r"[a-f0-9]{64}")
 _ARTIFACT_TTL_SECONDS = 15 * 60
 PROGRAMMATIC_USER_ID = "programmatic-api"
+PROGRAMMATIC_ORGANIZATION_OWNER_PREFIX = "programmatic-org:"
 
 
 class InvalidProgrammaticApiKeyError(RuntimeError):
@@ -42,7 +43,7 @@ class ProgrammaticIdentity:
     def workflow_owner_id(self) -> str:
         if self == _LEGACY_IDENTITY:
             return PROGRAMMATIC_USER_ID
-        return f"programmatic-org:{self.organization_id}"
+        return PROGRAMMATIC_ORGANIZATION_OWNER_PREFIX + self.organization_id
 
 
 _LEGACY_IDENTITY = ProgrammaticIdentity("legacy", "legacy")

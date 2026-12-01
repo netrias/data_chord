@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import json
 import time
 from pathlib import Path
@@ -11,8 +13,9 @@ import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 from httpx import AsyncClient
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, QueryParams
 
+from src.auth.programmatic import PROGRAMMATIC_USER_ID, authenticate_artifact, validate_programmatic_registry
 from src.auth.user_context import (
     ALB_DATA_HEADER,
     ALB_IDENTITY_HEADER,
@@ -22,6 +25,7 @@ from src.auth.user_context import (
     _user_context_from_headers,
     current_user_context,
 )
+from src.settings import ConfigurationError
 from tests.conftest import TEST_CSV_CONTENT_TYPE, TEST_TARGET_SCHEMA, upload_integrity_fields
 
 pytestmark = pytest.mark.asyncio
@@ -50,6 +54,52 @@ async def test_trusted_proxy_identity_controls_workflow_ownership(
 
     # Then: workflow storage denies access before the file is processed
     assert response.status_code == 403
+
+
+async def test_browser_identity_cannot_claim_an_api_organization(app_client: AsyncClient) -> None:
+    # Given the trusted proxy supplies an identifier reserved for an API organization.
+    headers = {TRUSTED_PROXY_USER_HEADER: "programmatic-org:" + "a" * 32}
+
+    # When it opens a browser workflow route.
+    response = await app_client.get("/stage-1", headers=headers)
+
+    # Then the reserved identity is rejected before a workflow can be accessed.
+    assert response.status_code == 401
+    assert response.text == "Invalid identity headers"
+
+
+async def test_existing_artifact_links_work_after_enabling_the_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Given the existing image signed a short-lived artifact URL with the legacy key.
+    legacy_key = "test-only-legacy-key"
+    monkeypatch.setenv("DATA_CHORD_API_KEY", legacy_key)
+    monkeypatch.setenv("DATA_CHORD_API_KEY_REGISTRY", json.dumps({"signing_key": "a" * 64, "keys": []}))
+    path = f"/api/v1/jobs/{'b' * 32}/artifacts/harmonized"
+    expires = int(time.time()) + 600
+    signature = hmac.new(legacy_key.encode(), f"{path}\n{expires}".encode(), hashlib.sha256).hexdigest()
+    query = QueryParams({"expires": str(expires), "signature": signature})
+
+    # When the new image authenticates that existing link.
+    identity = authenticate_artifact(path, query)
+
+    # Then it grants access as the original workflow owner.
+    assert identity.workflow_owner_id == PROGRAMMATIC_USER_ID
+
+
+async def test_duplicate_registry_credentials_fail_startup_with_a_safe_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given two entries incorrectly assign the same fingerprint to different keys.
+    fingerprint = "d" * 64
+    entry = {"organization_id": "b" * 32, "key_id": "c" * 32, "key_sha256": fingerprint}
+    registry = {"signing_key": "a" * 64, "keys": [entry, {**entry, "key_id": "e" * 32}]}
+    monkeypatch.setenv("DATA_CHORD_API_KEY_REGISTRY", json.dumps(registry))
+
+    # When startup validates the registry.
+    with pytest.raises(ConfigurationError) as raised:
+        validate_programmatic_registry()
+
+    # Then deployment fails with the violated rule and no fingerprint or signing material.
+    assert str(raised.value) == "DATA_CHORD_API_KEY_REGISTRY contains a duplicate credential"
 
 
 async def test_shared_identity_is_pinned(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -349,6 +349,9 @@ secret in the approved password vault. Copy only fingerprints and IDs to the
 registry. Logs include the organization ID and key ID for authenticated API
 requests. Use the request ID to correlate application events. Legacy callers
 are labeled `legacy` and retain access to the workflows they already own.
+The container's structured request log omits query strings. Treat existing
+private load balancer access logs as sensitive because they can include signed
+artifact URLs before those URLs expire.
 
 To rotate a key, add a new entry with the same organization ID and a fresh
 key ID, roll the ECS tasks, and verify access to an existing job with the
