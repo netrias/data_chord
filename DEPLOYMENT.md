@@ -122,17 +122,18 @@ it and checks that account on every workflow read or write.
    to clients and the Docker host and volume under administrator control.
 3. Supply a runtime workload role or export short-lived AWS credentials as in
    the previous example. Set `DATA_CHORD_IMAGE` to the digest-pinned image
-   reference. Import the approved catalog into a fresh volume and start the app:
+   reference. Pick an unused Compose project name to create a fresh volume.
+   Use that name for both the catalog import and startup:
 
    ```bash
    export DATA_CHORD_IMAGE='registry.example.com/data-chord@sha256:<image-digest>'
    export DATA_CHORD_CATALOG_SHA256='<approved-catalog-sha256>'
-   docker compose -f compose.portable.yaml run --rm --no-deps \
+   docker compose --project-name data-chord-team -f compose.portable.yaml run --rm --no-deps \
      --volume "$PWD/approved-reference-data.json:/import/reference.json:ro" app \
      python -m scripts.reference_data load-sqlite \
        --input /import/reference.json --expected-sha256 "$DATA_CHORD_CATALOG_SHA256" \
        --database /data/standards.sqlite
-   docker compose -f compose.portable.yaml up -d
+   docker compose --project-name data-chord-team -f compose.portable.yaml up -d
    ```
 
 If you switch from shared identity, export the workflows you need first, then
@@ -143,14 +144,26 @@ default allows one active harmonization job at a time.
 #### Verify isolation with two accounts
 
 1. In separate signed-in browser sessions, upload two distinct synthetic CSVs.
-   Harmonize them one at a time. Reopen each result and download its own ZIP.
-2. Swap the workflow URLs. From the browser's network panel, verify that the
-   actual workflow requests for the other account's data and export return
-   `403 Forbidden` and contain neither data nor file bytes. The Stage 4 or 5
-   page itself can load before the application requests the workflow.
-3. From the other account's session, repeat a valid review-edit request with
-   the owner's current ETag. Verify `403 Forbidden` and have the owner reload
-   to confirm that the saved edit still has its original value.
+   Harmonize them one at a time. Reopen each result and verify that the ZIP
+   contains the right file's data. Sign out and back in once to check that the
+   account can still open its workflow.
+2. In each owner's browser, record the workflow ID, job ID, and successful
+   requests from the Network panel. Save a review edit and reload Stage 4 to
+   get the current ETag from the `POST /stage-4/rows` response.
+3. In each direction, open the other account's workflow URL and repeat the
+   requests below from that browser session, using the owner's IDs and valid
+   payloads. Expect `403 Forbidden` with no workflow data or file bytes for each
+   request. The Stage 4 or 5 page can load its shell before requesting data.
+
+   | Check | Request |
+   | --- | --- |
+   | Restore upload and analysis | `GET /stage-1?file_id=<id>&reselect_model=true`, `GET /stage-1/analysis/<id>` |
+   | Read review rows | `POST /stage-4/rows` |
+   | Read the summary and export | `POST /stage-5/summary`, `POST /stage-5/review`, `POST /stage-5/download` |
+   | Change a review edit | `POST /stage-4/overrides` with the owner's valid edit payload and current `If-Match` ETag |
+
+   After the denied edit, reload as the owner and confirm the saved value is
+   intact. Use the active session's credentials when replaying the requests.
 4. Verify that a signed-out browser is sent to login and that the client
    network cannot reach the app port directly. From the proxy network, a
    protected app route without a valid identity should return `401`. Verify

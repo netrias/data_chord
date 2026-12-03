@@ -273,15 +273,21 @@ async def test_full_flow_reharmonize_clears_overrides(
     assert overrides_response.json()["reviewState"] is None
 
 
-@pytest.mark.parametrize("profile", ["hosted", "portable"])
-async def test_reharmonize_cannot_clear_another_users_overrides(
+@pytest.mark.parametrize(
+    ("profile", "route"),
+    [
+        ("hosted", "/stage-3/harmonize"),
+        ("portable", "/stage-3/harmonize"),
+        ("portable", "/stage-4/overrides"),
+    ],
+)
+async def test_another_user_cannot_change_saved_overrides(
     app_client: AsyncClient,
     temp_storage: UploadStorage,
     monkeypatch: pytest.MonkeyPatch,
     profile: str,
+    route: str,
 ) -> None:
-    """A guessed file id cannot be used to wipe another user's review overrides."""
-
     # Given Alice owns a workflow with saved review overrides in the selected profile.
     monkeypatch.setenv("DATA_CHORD_PROFILE", profile)
     rows = [["col_a"], ["alpha"], ["beta"]]
@@ -337,17 +343,25 @@ async def test_reharmonize_cannot_clear_another_users_overrides(
         },
     )
     assert save_response.status_code == 200
+    current_precondition = await review_precondition(app_client, file_id, alice_headers)
 
-    # When Bob tries to harmonize Alice's workflow again.
-    rerun_response = await app_client.post(
-        "/stage-3/harmonize",
-        headers=bob_headers,
-        json={"file_id": file_id},
-    )
+    # When Bob tries to rerun Alice's workflow or overwrite her review correction with a valid request.
+    if route == "/stage-3/harmonize":
+        response = await app_client.post(route, headers=bob_headers, json={"file_id": file_id})
+    else:
+        response = await app_client.post(
+            route,
+            headers={**bob_headers, **current_precondition},
+            json={
+                "file_id": file_id,
+                "overrides": {"1": {"col_0000": {"human_value": "delta", "original_value": "alpha"}}},
+                "review_state": review_state_payload(),
+            },
+        )
 
     # Then Bob is denied and Alice's overrides remain intact.
-    assert rerun_response.status_code == 403
-    assert rerun_response.text == "Forbidden"
+    assert response.status_code == 403
+    assert response.text == "Forbidden"
     overrides_response = await app_client.post(
         "/stage-4/rows",
         headers=alice_headers,

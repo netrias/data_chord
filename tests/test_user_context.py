@@ -143,7 +143,6 @@ async def test_portable_profile_shares_workflows_across_proxy_identities(
     # Given Alice uploaded a workflow to one shared portable installation.
     monkeypatch.setenv("DATA_CHORD_PROFILE", "portable")
     monkeypatch.setenv("DATA_CHORD_IDENTITY_SOURCE", "shared")
-    monkeypatch.setattr("src.app.dependencies._workflow_cleanup", None)
     upload_response = await app_client.post(
         "/stage-1/upload",
         headers={ALB_IDENTITY_HEADER: "alice"},
