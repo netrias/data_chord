@@ -70,7 +70,7 @@ docker run --rm \
     --database /data/standards.sqlite
 ```
 
-### Run the application
+### Run on your own machine
 
 On AWS, use a workload role. Run the application with the same volume:
 
@@ -80,7 +80,7 @@ docker run --rm \
   --env DATA_CHORD_PROFILE=portable \
   --env DATA_CHORD_WORKFLOW_STORAGE_LIMIT_GB=10 \
   --env AWS_REGION=us-east-2 \
-  --publish 8000:8000 \
+  --publish 127.0.0.1:8000:8000 \
   data-chord:<full-git-commit>
 ```
 
@@ -96,11 +96,66 @@ docker run --rm \
   --env AWS_ACCESS_KEY_ID \
   --env AWS_SECRET_ACCESS_KEY \
   --env AWS_SESSION_TOKEN \
-  --publish 8000:8000 \
+  --publish 127.0.0.1:8000:8000 \
   data-chord:<full-git-commit>
 ```
 
 Do not put credentials in the image.
+
+### Share one portable installation with signed-in users
+
+Use the reviewed image digest, the approved catalog JSON and its SHA-256, and
+[`compose.portable.yaml`](compose.portable.yaml). A team can use one container and
+one `/data` volume. Data Chord stores a workflow under the account that uploaded
+it and checks that account on every workflow read or write.
+
+1. Create a dedicated Docker bridge with `docker network create data-chord-proxy`.
+   Connect only the app and your HTTPS login proxy to this bridge. Point your
+   proxy to `http://app:8000` on the bridge. Publish only the proxy. The app
+   needs outbound connectivity to Bedrock through the bridge.
+2. Configure the proxy to require login, discard any incoming
+   `X-Data-Chord-User-ID`, and set one value from the authenticated account.
+   Use a stable ID such as `sso:company:<subject>`, scoped to the identity
+   provider, and use the same ID across sessions. Reserve `local-user`,
+   `programmatic-api`, and `programmatic-org:` for Data Chord. Turn off shared
+   caching of authenticated workflow responses. Keep the app port inaccessible
+   to clients and the Docker host and volume under administrator control.
+3. Supply a runtime workload role or export short-lived AWS credentials as in
+   the previous example. Set `DATA_CHORD_IMAGE` to the digest-pinned image
+   reference. Import the approved catalog into a fresh volume and start the app:
+
+   ```bash
+   export DATA_CHORD_IMAGE='registry.example.com/data-chord@sha256:<image-digest>'
+   export DATA_CHORD_CATALOG_SHA256='<approved-catalog-sha256>'
+   docker compose -f compose.portable.yaml run --rm --no-deps \
+     --volume "$PWD/approved-reference-data.json:/import/reference.json:ro" app \
+     python -m scripts.reference_data load-sqlite \
+       --input /import/reference.json --expected-sha256 "$DATA_CHORD_CATALOG_SHA256" \
+       --database /data/standards.sqlite
+   docker compose -f compose.portable.yaml up -d
+   ```
+
+If you switch from shared identity, export the workflows you need first, then
+keep the old volume offline. Those workflows belong to the shared owner.
+Users of the new instance share the workflow disk quota and job limit. The
+default allows one active harmonization job at a time.
+
+#### Verify isolation with two accounts
+
+1. In separate signed-in browser sessions, upload two distinct synthetic CSVs.
+   Harmonize them one at a time. Reopen each result and download its own ZIP.
+2. Swap the workflow URLs. From the browser's network panel, verify that the
+   actual workflow requests for the other account's data and export return
+   `403 Forbidden` and contain neither data nor file bytes. The Stage 4 or 5
+   page itself can load before the application requests the workflow.
+3. From the other account's session, repeat a valid review-edit request with
+   the owner's current ETag. Verify `403 Forbidden` and have the owner reload
+   to confirm that the saved edit still has its original value.
+4. Verify that a signed-out browser is sent to login and that the client
+   network cannot reach the app port directly. From the proxy network, a
+   protected app route without a valid identity should return `401`. Verify
+   that the proxy still uses the signed-in account when the client supplies
+   its own identity header.
 
 ### Use local harmonization models
 
@@ -161,7 +216,7 @@ docker run --rm \
   --env DATA_CHORD_PROFILE=portable \
   --env DATA_CHORD_HARMONIZATION_METHOD=local \
   --env AWS_REGION=us-east-2 \
-  --publish 8000:8000 \
+  --publish 127.0.0.1:8000:8000 \
   data-chord:<full-git-commit>
 ```
 

@@ -256,8 +256,13 @@ def validate_required_config() -> None:
     if mode is ApplicationMode.DEMO and profile is not RuntimeProfile.PORTABLE:
         raise ConfigurationError("DATA_CHORD_MODE=demo requires DATA_CHORD_PROFILE=portable")
     identity_source = get_identity_source()
-    if profile is RuntimeProfile.PORTABLE and identity_source is not IdentitySource.SHARED:
-        raise ConfigurationError("portable profile requires shared identity")
+    if mode is ApplicationMode.DEMO and identity_source is not IdentitySource.SHARED:
+        raise ConfigurationError("demo mode requires shared identity")
+    if (
+        profile is RuntimeProfile.PORTABLE
+        and identity_source not in {IdentitySource.SHARED, IdentitySource.TRUSTED_PROXY}
+    ):
+        raise ConfigurationError("portable profile requires shared or trusted_proxy identity")
     _validate_profile_storage(profile)
 
     get_agentic_workers()

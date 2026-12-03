@@ -31,6 +31,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
     args = _parse_args(arguments)
     os.environ["DATA_CHORD_MODE"] = "demo"
     os.environ["DATA_CHORD_PROFILE"] = "portable"
+    os.environ["DATA_CHORD_IDENTITY_SOURCE"] = "shared"
 
     from src.app.demo_mode import prepare_demo_runtime
 

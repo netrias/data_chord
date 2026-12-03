@@ -273,13 +273,17 @@ async def test_full_flow_reharmonize_clears_overrides(
     assert overrides_response.json()["reviewState"] is None
 
 
+@pytest.mark.parametrize("profile", ["hosted", "portable"])
 async def test_reharmonize_cannot_clear_another_users_overrides(
     app_client: AsyncClient,
     temp_storage: UploadStorage,
+    monkeypatch: pytest.MonkeyPatch,
+    profile: str,
 ) -> None:
     """A guessed file id cannot be used to wipe another user's review overrides."""
 
-    # Given: Alice owns a workflow with saved review overrides
+    # Given Alice owns a workflow with saved review overrides in the selected profile.
+    monkeypatch.setenv("DATA_CHORD_PROFILE", profile)
     rows = [["col_a"], ["alpha"], ["beta"]]
     alice_headers = {TRUSTED_PROXY_USER_HEADER: "alice"}
     bob_headers = {TRUSTED_PROXY_USER_HEADER: "bob"}
@@ -334,15 +338,16 @@ async def test_reharmonize_cannot_clear_another_users_overrides(
     )
     assert save_response.status_code == 200
 
-    # When: Bob guesses Alice's file id and tries to re-harmonize it
+    # When Bob tries to harmonize Alice's workflow again.
     rerun_response = await app_client.post(
         "/stage-3/harmonize",
         headers=bob_headers,
         json={"file_id": file_id},
     )
 
-    # Then: Bob is denied and Alice's overrides remain intact
+    # Then Bob is denied and Alice's overrides remain intact.
     assert rerun_response.status_code == 403
+    assert rerun_response.text == "Forbidden"
     overrides_response = await app_client.post(
         "/stage-4/rows",
         headers=alice_headers,
