@@ -31,11 +31,15 @@ from tests.conftest import TEST_CSV_CONTENT_TYPE, TEST_TARGET_SCHEMA, upload_int
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.mark.parametrize("profile", ["hosted", "portable"])
 async def test_trusted_proxy_identity_controls_workflow_ownership(
     app_client: AsyncClient,
     sample_csv_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    profile: str,
 ) -> None:
-    # Given: Alice uploaded a workflow and Bob has not been granted access
+    # Given Alice uploaded a workflow under her proxy identity in the selected profile.
+    monkeypatch.setenv("DATA_CHORD_PROFILE", profile)
     upload_response = await app_client.post(
         "/stage-1/upload",
         headers={TRUSTED_PROXY_USER_HEADER: "alice"},
@@ -45,15 +49,16 @@ async def test_trusted_proxy_identity_controls_workflow_ownership(
     assert upload_response.status_code == 201
     file_id = upload_response.json()["file_id"]
 
-    # When: Bob tries to analyze Alice's upload by guessing the file id
+    # When Bob tries to analyze Alice's upload with its real workflow ID.
     response = await app_client.post(
         "/stage-1/analyze",
         headers={TRUSTED_PROXY_USER_HEADER: "bob"},
         json={"file_id": file_id, "data_model_key": TEST_TARGET_SCHEMA, "external_version_number": "11.0.4"},
     )
 
-    # Then: workflow storage denies access before the file is processed
+    # Then workflow storage denies access before the file is processed.
     assert response.status_code == 403
+    assert response.text == "Forbidden"
 
 
 async def test_browser_identity_cannot_claim_an_api_organization(app_client: AsyncClient) -> None:
@@ -64,6 +69,21 @@ async def test_browser_identity_cannot_claim_an_api_organization(app_client: Asy
     response = await app_client.get("/stage-1", headers=headers)
 
     # Then the reserved identity is rejected before a workflow can be accessed.
+    assert response.status_code == 401
+    assert response.text == "Invalid identity headers"
+
+
+@pytest.mark.parametrize("owner_id", [LOCAL_USER_ID, PROGRAMMATIC_USER_ID])
+async def test_portable_proxy_identity_cannot_claim_a_reserved_owner(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch, owner_id: str,
+) -> None:
+    # Given a portable instance accepts authenticated browser identities from a proxy.
+    monkeypatch.setenv("DATA_CHORD_PROFILE", "portable")
+
+    # When the proxy supplies an ID reserved for a shared or programmatic owner.
+    response = await app_client.get("/stage-1", headers={TRUSTED_PROXY_USER_HEADER: owner_id})
+
+    # Then the application rejects that identity before it can access workflows.
     assert response.status_code == 401
     assert response.text == "Invalid identity headers"
 
@@ -123,7 +143,6 @@ async def test_portable_profile_shares_workflows_across_proxy_identities(
     # Given Alice uploaded a workflow to one shared portable installation.
     monkeypatch.setenv("DATA_CHORD_PROFILE", "portable")
     monkeypatch.setenv("DATA_CHORD_IDENTITY_SOURCE", "shared")
-    monkeypatch.setattr("src.app.dependencies._workflow_cleanup", None)
     upload_response = await app_client.post(
         "/stage-1/upload",
         headers={ALB_IDENTITY_HEADER: "alice"},

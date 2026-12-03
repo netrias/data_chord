@@ -70,7 +70,7 @@ docker run --rm \
     --database /data/standards.sqlite
 ```
 
-### Run the application
+### Run on your own machine
 
 On AWS, use a workload role. Run the application with the same volume:
 
@@ -80,7 +80,7 @@ docker run --rm \
   --env DATA_CHORD_PROFILE=portable \
   --env DATA_CHORD_WORKFLOW_STORAGE_LIMIT_GB=10 \
   --env AWS_REGION=us-east-2 \
-  --publish 8000:8000 \
+  --publish 127.0.0.1:8000:8000 \
   data-chord:<full-git-commit>
 ```
 
@@ -96,11 +96,81 @@ docker run --rm \
   --env AWS_ACCESS_KEY_ID \
   --env AWS_SECRET_ACCESS_KEY \
   --env AWS_SESSION_TOKEN \
-  --publish 8000:8000 \
+  --publish 127.0.0.1:8000:8000 \
   data-chord:<full-git-commit>
 ```
 
 Do not put credentials in the image.
+
+### Share one portable installation with signed-in users
+
+Use the reviewed image digest, the approved catalog JSON and its SHA-256, and
+[`compose.portable.yaml`](compose.portable.yaml). A team can use one container and
+one `/data` volume. Data Chord stores a workflow under the account that uploaded
+it and checks that account on every workflow read or write.
+
+1. Create a dedicated Docker bridge with `docker network create data-chord-proxy`.
+   Connect only the app and your HTTPS login proxy to this bridge. Point your
+   proxy to `http://app:8000` on the bridge. Publish only the proxy. The app
+   needs outbound connectivity to Bedrock through the bridge.
+2. Configure the proxy to require login, discard any incoming
+   `X-Data-Chord-User-ID`, and set one value from the authenticated account.
+   Use a stable ID such as `sso:company:<subject>`, scoped to the identity
+   provider, and use the same ID across sessions. Reserve `local-user`,
+   `programmatic-api`, and `programmatic-org:` for Data Chord. Turn off shared
+   caching of authenticated workflow responses. Keep the app port inaccessible
+   to clients and the Docker host and volume under administrator control.
+3. Supply a runtime workload role or export short-lived AWS credentials as in
+   the previous example. Set `DATA_CHORD_IMAGE` to the digest-pinned image
+   reference. Pick an unused Compose project name to create a fresh volume.
+   Use that name for both the catalog import and startup:
+
+   ```bash
+   export DATA_CHORD_IMAGE='registry.example.com/data-chord@sha256:<image-digest>'
+   export DATA_CHORD_CATALOG_SHA256='<approved-catalog-sha256>'
+   docker compose --project-name data-chord-team -f compose.portable.yaml run --rm --no-deps \
+     --volume "$PWD/approved-reference-data.json:/import/reference.json:ro" app \
+     python -m scripts.reference_data load-sqlite \
+       --input /import/reference.json --expected-sha256 "$DATA_CHORD_CATALOG_SHA256" \
+       --database /data/standards.sqlite
+   docker compose --project-name data-chord-team -f compose.portable.yaml up -d
+   ```
+
+If you switch from shared identity, export the workflows you need first, then
+keep the old volume offline. Those workflows belong to the shared owner.
+Users of the new instance share the workflow disk quota and job limit. The
+default allows one active harmonization job at a time.
+
+#### Verify isolation with two accounts
+
+1. In separate signed-in browser sessions, upload two distinct synthetic CSVs.
+   Harmonize them one at a time. Reopen each result and verify that the ZIP
+   contains the right file's data. Sign out and back in once to check that the
+   account can still open its workflow.
+2. In each owner's browser, record the workflow ID, job ID, and successful
+   requests from the Network panel. Save a review edit and reload Stage 4 to
+   get the current ETag from the `POST /stage-4/rows` response.
+3. In each direction, open the other account's workflow URL and repeat the
+   requests below from that browser session, using the owner's IDs and valid
+   payloads. Expect `403 Forbidden` with no workflow data or file bytes for each
+   request. The Stage 4 or 5 page can load its shell before requesting data.
+
+   | Check | Request |
+   | --- | --- |
+   | Restore upload and analysis | `GET /stage-1?file_id=<id>&reselect_model=true`, `GET /stage-1/analysis/<id>` |
+   | Read review rows | `POST /stage-4/rows` |
+   | Read the summary and export | `POST /stage-5/summary`, `POST /stage-5/review`, `POST /stage-5/download` |
+   | Change a review edit | `POST /stage-4/overrides` with the owner's valid edit payload and current `If-Match` ETag |
+
+   For the standalone summary and download requests, send JSON with the
+   `file_id`. Use the other account's session credentials and try changing a
+   saved correction to a different valid value. After the denied edit, reload
+   as the owner and confirm the saved value is intact.
+4. Verify that a signed-out browser is sent to login and that the client
+   network cannot reach the app port directly. From the proxy network, a
+   protected app route without a valid identity should return `401`. Verify
+   that the proxy still uses the signed-in account when the client supplies
+   its own identity header.
 
 ### Use local harmonization models
 
@@ -161,7 +231,7 @@ docker run --rm \
   --env DATA_CHORD_PROFILE=portable \
   --env DATA_CHORD_HARMONIZATION_METHOD=local \
   --env AWS_REGION=us-east-2 \
-  --publish 8000:8000 \
+  --publish 127.0.0.1:8000:8000 \
   data-chord:<full-git-commit>
 ```
 

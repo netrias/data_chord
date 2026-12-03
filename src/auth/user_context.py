@@ -25,6 +25,7 @@ from starlette.datastructures import Headers, QueryParams
 
 from src.auth.programmatic import (
     PROGRAMMATIC_ORGANIZATION_OWNER_PREFIX,
+    PROGRAMMATIC_USER_ID,
     InvalidProgrammaticApiKeyError,
     ProgrammaticIdentity,
     authenticate_artifact,
@@ -33,8 +34,10 @@ from src.auth.programmatic import (
 )
 from src.settings import (
     IdentitySource,
+    RuntimeProfile,
     get_expected_alb_arn,
     get_identity_source,
+    get_runtime_profile,
 )
 from src.storage import UserContext
 
@@ -130,6 +133,8 @@ def _trusted_proxy_user_context(headers: Headers) -> UserContext:
         or any(ord(character) < 32 or ord(character) == 127 for character in user_id)
     ):
         raise InvalidUserContextError("Trusted proxy identity header is invalid")
+    if get_runtime_profile() is RuntimeProfile.PORTABLE and user_id in {LOCAL_USER_ID, PROGRAMMATIC_USER_ID}:
+        raise InvalidUserContextError("Trusted proxy identity conflicts with a reserved owner")
     return UserContext(user_id=user_id)
 
 
