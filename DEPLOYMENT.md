@@ -162,8 +162,10 @@ default allows one active harmonization job at a time.
    | Read the summary and export | `POST /stage-5/summary`, `POST /stage-5/review`, `POST /stage-5/download` |
    | Change a review edit | `POST /stage-4/overrides` with the owner's valid edit payload and current `If-Match` ETag |
 
-   After the denied edit, reload as the owner and confirm the saved value is
-   intact. Use the active session's credentials when replaying the requests.
+   For the standalone summary and download requests, send JSON with the
+   `file_id`. Use the other account's session credentials and try changing a
+   saved correction to a different valid value. After the denied edit, reload
+   as the owner and confirm the saved value is intact.
 4. Verify that a signed-out browser is sent to login and that the client
    network cannot reach the app port directly. From the proxy network, a
    protected app route without a valid identity should return `401`. Verify
