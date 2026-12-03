@@ -343,7 +343,7 @@ async def test_another_user_cannot_change_saved_overrides(
         },
     )
     assert save_response.status_code == 200
-    current_precondition = await review_precondition(app_client, file_id, alice_headers)
+    alice_etag = (await review_precondition(app_client, file_id, alice_headers))["If-Match"]
 
     # When Bob tries to rerun Alice's workflow or overwrite her review correction with a valid request.
     if route == "/stage-3/harmonize":
@@ -351,7 +351,7 @@ async def test_another_user_cannot_change_saved_overrides(
     else:
         response = await app_client.post(
             route,
-            headers={**bob_headers, **current_precondition},
+            headers={**bob_headers, "If-Match": alice_etag},
             json={
                 "file_id": file_id,
                 "overrides": {"1": {"col_0000": {"human_value": "delta", "original_value": "alpha"}}},
