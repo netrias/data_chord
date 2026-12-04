@@ -11,7 +11,7 @@ from types import MappingProxyType
 
 from netrias_client import TabularDataset
 
-from src.domain.columns import ColumnKey, column_key_from_string
+from src.domain.columns import ColumnKey, column_key_from_string, column_positions
 
 REVIEW_OVERRIDES_SCHEMA_VERSION = 3
 
@@ -379,9 +379,9 @@ class ReviewOverrides:
         row_overrides = self.human_values_by_row()
         if not row_overrides:
             return rows
-        column_lookup = {column.key: column.index for column in dataset.columns}
+        positions = column_positions(dataset.columns)
         return [
-            _apply_row_override(row, row_overrides.get(str(index + 1), {}), column_lookup)
+            _apply_row_override(row, row_overrides.get(str(index + 1), {}), positions)
             for index, row in enumerate(rows)
         ]
 
@@ -439,13 +439,13 @@ def _parse_row_overrides(payload: Mapping[object, object]) -> dict[ColumnKey, Ce
 def _apply_row_override(
     row: list[str],
     row_overrides: Mapping[ColumnKey, str],
-    column_lookup: Mapping[str, int],
+    positions: Mapping[ColumnKey, int],
 ) -> list[str]:
     if not row_overrides:
         return row
     result = list(row)
     for column_key, value in row_overrides.items():
-        index = column_lookup.get(str(column_key))
+        index = positions.get(column_key)
         if index is not None and index < len(result):
             result[index] = value
     return result

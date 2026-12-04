@@ -34,7 +34,7 @@ from src.domain.column_outcomes import (
     FinalValueSource,
     summarize_column_outcomes,
 )
-from src.domain.columns import ColumnKey
+from src.domain.columns import ColumnKey, column_positions
 from src.domain.manifest import ManifestRow, ManifestSummary
 from src.domain.pv_validation import check_value_conformance
 from src.domain.review_overrides import (
@@ -126,7 +126,7 @@ def _check_legacy_review(review: ReviewOverrides, source: TabularDataset, job_st
         return
     if review.created_at < job_started:
         raise HarmonizationNotReadyError("The saved edits predate this harmonization run.")
-    columns = {column.key: column.index for column in source.columns}
+    columns = column_positions(source.columns)
     for event in review.events:
         row = int(event.row_key) - 1
         column = columns.get(event.column_key)
