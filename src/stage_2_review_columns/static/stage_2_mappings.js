@@ -161,12 +161,6 @@ const _persistReviewChoices = () => {
     manual_overrides: _manualOverridesPayload(),
     column_renames: _columnRenamesPayload(),
   };
-  if (segmentationEnabled) {
-    state.payload.segmentation_draft = {
-      segmentations: Object.fromEntries(state.segmentations),
-      preferred_values: Object.fromEntries(state.segmentationValues),
-    };
-  }
   _savePayloadToStorage(state.payload);
 };
 
@@ -845,6 +839,10 @@ const _openSegmentation = async (colKey, trigger) => {
 };
 
 const _afterSegmentationChange = (colKey) => {
+  state.payload.segmentation_draft = {
+    segmentations: Object.fromEntries(state.segmentations),
+    preferred_values: Object.fromEntries(state.segmentationValues),
+  };
   _persistReviewChoices();
   renderRows();
   renderFilterTrigger();
@@ -1500,8 +1498,10 @@ const _submitHarmonize = async () => {
     manual_overrides: overrides,
     column_renames: columnRenames,
   };
-  // Omit when disabled. An enabled curator can explicitly clear the map.
-  if (segmentationEnabled) choicesBody.segmentations = Object.fromEntries(state.segmentations);
+  // Send a segmentation update only after a curator changes it, including clearing the last split.
+  if (segmentationEnabled && state.payload.segmentation_draft) {
+    choicesBody.segmentations = state.payload.segmentation_draft.segmentations;
+  }
 
   let job;
   try {
