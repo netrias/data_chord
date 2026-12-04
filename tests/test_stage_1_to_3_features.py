@@ -994,7 +994,7 @@ async def test_stage3_harmonize_uses_stored_selection(
         json={"file_id": file_id, "row_indices": [0]},
     )
     assert context_response.status_code == 200
-    assert context_response.json() == {"headers": ["diagnosis"], "rows": [["Lung"]]}
+    assert context_response.json() == {"headers": ["diagnosis"], "column_keys": ["col_0000"], "rows": [["Lung"]]}
 
 
 async def _completed_second_sheet_job(
@@ -1254,6 +1254,7 @@ async def test_stage3_rerun_removes_decisions_from_the_previous_result(
                 manifest_path,
                 [{
                     "job_id": f"review-reset-{self.run_count}",
+                    "column_key": "col_0000",
                     "column_id": 0,
                     "column_name": "diagnosis",
                     "to_harmonize": "Lung",
@@ -1600,6 +1601,7 @@ async def test_stage3_applies_confirmed_column_renames_to_download(
                 [
                     {
                         "job_id": "job-renamed-download",
+                        "column_key": "col_0000",
                         "column_id": 0,
                         "column_name": "diagnosis",
                         "to_harmonize": "Lung",
@@ -1698,6 +1700,7 @@ async def test_stage3_column_renames_propagate_when_output_name_matches_existing
                 [
                     {
                         "job_id": "job-repeat-output-name",
+                        "column_key": "col_0000",
                         "column_id": 0,
                         "column_name": "diagnosis",
                         "to_harmonize": "Lung",

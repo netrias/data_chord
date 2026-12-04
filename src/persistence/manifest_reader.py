@@ -12,10 +12,11 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from src.domain.columns import ColumnKey, column_key_for_index, column_key_from_string
 from src.domain.harmonization import MatchFidelity
 from src.domain.manifest.models import ManifestRow, ManifestSummary, is_value_changed
 from src.domain.value_presence import is_missing_value
-from src.persistence.manifest_schema import MANUAL_OVERRIDES_FIELD, get_manifest_schema
+from src.persistence.manifest_schema import COLUMN_KEY_FIELD, MANUAL_OVERRIDES_FIELD, get_manifest_schema
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,7 @@ def read_manifest_parquet(manifest_path: Path) -> ManifestSummary | None:
 
 def _validate_manifest_schema(actual: pa.Schema) -> None:
     """Require provider fields while allowing compatible numeric widths."""
-    required_fields = set(get_manifest_schema().names) - {MANUAL_OVERRIDES_FIELD, "match_fidelity"}
+    required_fields = set(get_manifest_schema().names) - {MANUAL_OVERRIDES_FIELD, "match_fidelity", COLUMN_KEY_FIELD}
     missing_fields = required_fields - set(actual.names)
     if missing_fields:
         missing = ", ".join(sorted(missing_fields))
@@ -58,9 +59,11 @@ def _extract_row(batch: pa.RecordBatch, index: int) -> ManifestRow:
     """Preserve exact permissible values and provider output from the stored manifest."""
     raw_harmonization = _get_string(batch, "top_harmonization", index, "")
     raw_suggestions = _get_string_list(batch, "top_harmonizations", index)
+    column_id = _get_int(batch, "column_id", index, 0)
     return ManifestRow(
         job_id=_get_string(batch, "job_id", index, ""),
-        column_id=_get_int(batch, "column_id", index, 0),
+        column_key=_get_column_key(batch, index, column_id),
+        column_id=column_id,
         column_name=_get_string(batch, "column_name", index, ""),
         to_harmonize=_get_string(batch, "to_harmonize", index, ""),
         top_harmonization=raw_harmonization,
@@ -104,6 +107,16 @@ def _get_int(batch: pa.RecordBatch, column: str, index: int, default: int) -> in
         return default
     value = batch.column(column)[index].as_py()
     return int(value) if value is not None else default
+
+
+def _get_column_key(batch: pa.RecordBatch, index: int, column_id: int) -> ColumnKey:
+    """Manifests written before keys were stored used the source position as the key."""
+    if COLUMN_KEY_FIELD not in batch.schema.names:
+        return column_key_for_index(column_id)
+    value = batch.column(COLUMN_KEY_FIELD)[index].as_py()
+    if not isinstance(value, str) or not value:
+        raise ValueError("Manifest row has no column key")
+    return column_key_from_string(value)
 
 
 def _get_match_fidelity(batch: pa.RecordBatch, index: int) -> MatchFidelity:

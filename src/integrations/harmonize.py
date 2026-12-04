@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from netrias_client import TabularColumn, read_tabular
 
-from src.domain.columns import column_key_from_string
+from src.domain.columns import ColumnKey, column_key_from_string
 from src.domain.data_model_version_reference import DataModelVersionReference
 from src.domain.harmonization import HarmonizeStatus, MatchFidelity
 from src.domain.harmonization_cache import (
@@ -85,6 +85,7 @@ class InvalidTermHarmonizationResponseError(RuntimeError):
 
 @dataclass(frozen=True)
 class _TermWork:
+    column_key: ColumnKey
     column_id: int
     column_name: str
     cde_key: str
@@ -290,7 +291,8 @@ def _build_work(
 ) -> list[_TermWork]:
     work: list[_TermWork] = []
     for column in columns:
-        record = manifest.records.get(column_key_from_string(column.key))
+        column_key = column_key_from_string(column.key)
+        record = manifest.records.get(column_key)
         if record is None:
             continue
         pvs = column_pv_sets.get(column.key)
@@ -303,6 +305,7 @@ def _build_work(
         for term, row_indices in grouped.items():
             work.append(
                 _TermWork(
+                    column_key=column_key,
                     column_id=column.index,
                     column_name=column.header,
                     cde_key=record.cde_key,
@@ -381,6 +384,7 @@ def _manifest_row(job_id: str, outcome: _TermOutcome) -> ManifestRow:
     matched = outcome.matched_value or ""
     return ManifestRow(
         job_id=job_id,
+        column_key=outcome.work.column_key,
         column_id=outcome.work.column_id,
         column_name=outcome.work.column_name,
         to_harmonize=outcome.work.input_term,

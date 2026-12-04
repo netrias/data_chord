@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import NotRequired, TypedDict
 
-from src.domain.columns import ColumnKey, column_key_for_index
+from src.domain.columns import ColumnKey
 from src.domain.harmonization import MatchFidelity
 
 
@@ -53,9 +53,13 @@ class ManifestPayload(TypedDict):
 
 @dataclass(frozen=True)
 class ManifestRow:
-    """One unique source term from the harmonization parquet manifest."""
+    """One unique source term from the harmonization parquet manifest.
+
+    `column_key` is the column identity. `column_id` is the output position, not identity.
+    """
 
     job_id: str
+    column_key: ColumnKey
     column_id: int
     column_name: str
     to_harmonize: str
@@ -70,10 +74,6 @@ class ManifestRow:
     def baseline_value(self) -> str:
         """Keep the original value when the provider made no recommendation."""
         return self.top_harmonization if self.top_harmonization.strip() else self.to_harmonize
-
-    @property
-    def column_key(self) -> ColumnKey:
-        return column_key_for_index(self.column_id)
 
 
 @dataclass(frozen=True)

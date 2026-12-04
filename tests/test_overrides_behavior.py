@@ -718,6 +718,7 @@ async def test_summary_counts_case_and_whitespace_changes_exactly(
         file_id,
         [{
             "job_id": f"test-job-{file_id}",
+            "column_key": "col_0000",
             "column_id": 0,
             "column_name": "col_a",
             "to_harmonize": "Foo",
@@ -759,6 +760,7 @@ async def test_summary_history_omits_blank_provider_pass_through(
         file_id,
         [{
             "job_id": f"test-job-{file_id}",
+            "column_key": "col_0000",
             "column_id": 0,
             "column_name": "col_a",
             "to_harmonize": "Foo",

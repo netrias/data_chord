@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from src.domain.columns import ColumnKey
 from src.domain.harmonization import MatchFidelity
 from src.domain.manifest.models import ManifestRow
 from src.persistence.manifest_reader import read_manifest_parquet
@@ -22,6 +23,7 @@ def _make_row(
 ) -> ManifestRow:
     return ManifestRow(
         job_id="j1",
+        column_key=ColumnKey("col_0000"),
         column_id=0,
         column_name="dx",
         to_harmonize=to_harmonize,

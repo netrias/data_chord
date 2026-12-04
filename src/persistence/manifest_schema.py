@@ -5,6 +5,8 @@ from __future__ import annotations
 import pyarrow as pa
 
 MANUAL_OVERRIDES_FIELD = "manual_overrides"
+# Manifests written before column keys were stored lack this field.
+COLUMN_KEY_FIELD = "column_key"
 
 
 def get_manifest_schema() -> pa.Schema:
@@ -16,6 +18,7 @@ def get_manifest_schema() -> pa.Schema:
 
     return pa.schema([
         ("job_id", pa.string()),
+        (COLUMN_KEY_FIELD, pa.string()),
         ("column_id", pa.int64()),
         ("column_name", pa.string()),
         ("to_harmonize", pa.string()),
@@ -29,4 +32,4 @@ def get_manifest_schema() -> pa.Schema:
     ])
 
 
-__all__ = ["MANUAL_OVERRIDES_FIELD", "get_manifest_schema"]
+__all__ = ["COLUMN_KEY_FIELD", "MANUAL_OVERRIDES_FIELD", "get_manifest_schema"]

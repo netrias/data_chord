@@ -297,6 +297,7 @@ async def test_superseded_worker_preserves_prior_review_artifacts(
                 manifest_path,
                 [{
                     "job_id": f"preserved-artifacts-{self.run_count}",
+                    "column_key": "col_0000",
                     "column_id": 0,
                     "column_name": "diagnosis",
                     "to_harmonize": "Lung",

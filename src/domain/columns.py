@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import NewType
 
+from netrias_client import TabularColumn
 from netrias_client import column_key_for_index as _sdk_column_key_for_index
 
 ColumnKey = NewType("ColumnKey", str)
@@ -24,9 +27,15 @@ class ColumnIdentity:
     header: str
 
 
+def column_positions(columns: Iterable[TabularColumn]) -> Mapping[ColumnKey, int]:
+    """Resolve keys through the dataset's own columns; a key is not a position."""
+    return MappingProxyType({column_key_from_string(column.key): column.index for column in columns})
+
+
 __all__ = [
     "ColumnIdentity",
     "ColumnKey",
     "column_key_for_index",
     "column_key_from_string",
+    "column_positions",
 ]

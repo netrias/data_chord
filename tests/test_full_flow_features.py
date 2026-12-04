@@ -510,6 +510,7 @@ async def test_full_flow_duplicate_headers_keep_columns_separate(
         [
             {
                 "job_id": f"test-job-{file_id}",
+                "column_key": "col_0000",
                 "column_id": 0,
                 "column_name": "name",
                 "to_harmonize": "Alice",
@@ -518,6 +519,7 @@ async def test_full_flow_duplicate_headers_keep_columns_separate(
             },
             {
                 "job_id": f"test-job-{file_id}",
+                "column_key": "col_0001",
                 "column_id": 1,
                 "column_name": "name",
                 "to_harmonize": "Smith",

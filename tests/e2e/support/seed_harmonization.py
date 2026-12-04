@@ -92,6 +92,7 @@ def _build_manifest_rows(
             if original_value not in grouped:
                 grouped[original_value] = {
                     "job_id": f"e2e-job-{file_id}",
+                    "column_key": column.key,
                     "column_id": column.index,
                     "column_name": column.header,
                     "to_harmonize": original_value,
@@ -113,6 +114,7 @@ def _write_manifest(manifest_path: Path, manifest_rows: list[dict[str, Any]]) ->
     schema = get_manifest_schema()
     table = pa.table({
         "job_id": [row.get("job_id", "e2e-job") for row in manifest_rows],
+        "column_key": [row["column_key"] for row in manifest_rows],
         "column_id": [row.get("column_id", 0) for row in manifest_rows],
         "column_name": [row.get("column_name", "") for row in manifest_rows],
         "to_harmonize": [row.get("to_harmonize", "") for row in manifest_rows],

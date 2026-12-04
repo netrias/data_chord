@@ -84,7 +84,10 @@ async def test_stage_five_zip_preserves_shared_formula_after_manual_review(app_c
     })
     assert analysis.status_code == 200
     manifest = create_test_manifest_parquet(tmp_path / "manifest.parquet", [
-        {"column_id": 1, "column_name": "Formula", "to_harmonize": "4", "top_harmonization": "4", "row_indices": [0]},
+        {
+            "column_key": "col_0001", "column_id": 1, "column_name": "Formula",
+            "to_harmonize": "4", "top_harmonization": "4", "row_indices": [0],
+        },
     ])
     store_test_completed_harmonization(temp_storage, file_id, source, manifest_path=manifest)
     saved = await app_client.post("/stage-4/overrides", headers={"If-None-Match": "*"}, json={

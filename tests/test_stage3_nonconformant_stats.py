@@ -9,6 +9,7 @@ import pytest
 
 from src.app.harmonization_result_summary import build_harmonization_manifest_summary
 from src.app.harmonization_workflow import _log_non_conformant_samples
+from src.domain.columns import column_key_for_index
 from src.domain.harmonization import MatchFidelity
 from src.domain.manifest import ColumnMappingManifest, ManifestPayload, ManifestRow, ManifestSummary
 from src.persistence.pv_manifest_store import ColumnPvSets
@@ -23,6 +24,7 @@ def _make_row(
 ) -> ManifestRow:
     return ManifestRow(
         job_id="test-job",
+        column_key=column_key_for_index(column_id),
         column_id=column_id,
         column_name=column_name,
         to_harmonize=original,
