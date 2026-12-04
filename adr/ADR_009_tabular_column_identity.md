@@ -87,3 +87,8 @@ column keys as the internal identity for tabular columns.
   use the original dataset only to locate source columns for review overrides.
 - When adding audit artifacts, use `column_key` as the join key and treat
   source/output header names as derived metadata.
+- A column key is not a position. Do not parse a position out of a key. Resolve
+  a key to a position through the dataset's columns (`column_positions`).
+- Harmonization manifest rows store `column_key` explicitly. `column_id` is the
+  output position, used only for ordering. A manifest written before keys were
+  stored derives the key from `column_id` when it is read.

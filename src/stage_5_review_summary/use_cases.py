@@ -623,6 +623,7 @@ def _manifest_row_projection(
     }
     return {
         "job_id": row.job_id,
+        "column_key": str(row.column_key),
         "column_id": row.column_id,
         "column_name": row.column_name,
         "to_harmonize": row.to_harmonize,

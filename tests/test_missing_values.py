@@ -14,7 +14,7 @@ from httpx import AsyncClient
 from netrias_client import TabularFormat, dataset_from_rows, read_tabular, write_tabular
 
 from src.domain.column_profile import DistinctValue, build_column_profile
-from src.domain.columns import column_key_for_index
+from src.domain.columns import ColumnKey, column_key_for_index
 from src.domain.data_model_version_reference import DataModelVersionReference
 from src.domain.harmonization import HarmonizeStatus, MatchFidelity
 from src.domain.harmonization_cache import HarmonizationCacheEntry, HarmonizationCacheKey
@@ -132,6 +132,7 @@ def test_saved_manifest_omits_missing_sources_even_with_a_saved_replacement(tmp_
     rows = [
         ManifestRow(
             "job",
+            ColumnKey("col_0000"),
             0,
             "diagnosis",
             source,

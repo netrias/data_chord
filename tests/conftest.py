@@ -379,12 +379,14 @@ def create_test_manifest_parquet(
     rows: list[dict[str, Any]],
 ) -> Path:
     """why: create a test manifest.parquet file using the canonical schema."""
+    from src.domain.columns import column_key_for_index
     from src.persistence.manifest_schema import get_manifest_schema
 
     schema = get_manifest_schema()
 
     arrays = {
         "job_id": [row.get("job_id", "test-job") for row in rows],
+        "column_key": [row.get("column_key") or column_key_for_index(row.get("column_id", 0)) for row in rows],
         "column_id": [row.get("column_id", 0) for row in rows],
         "column_name": [row.get("column_name", "") for row in rows],
         "to_harmonize": [row.get("to_harmonize", "") for row in rows],

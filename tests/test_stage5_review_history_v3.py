@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from src.domain.columns import column_key_from_string
+from src.domain.columns import ColumnKey, column_key_from_string
 from src.domain.harmonization import MatchFidelity
 from src.domain.manifest import ManifestRow
 from src.domain.review_overrides import (
@@ -19,6 +19,7 @@ from src.stage_5_review_summary.use_cases import _build_history, _manifest_row_p
 def _manifest_row() -> ManifestRow:
     return ManifestRow(
         job_id="job-1",
+        column_key=ColumnKey("col_0000"),
         column_id=0,
         column_name="diagnosis",
         to_harmonize="source",

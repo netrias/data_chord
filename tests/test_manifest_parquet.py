@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from src.domain.columns import ColumnKey
 from src.domain.harmonization import MatchFidelity
 from src.domain.manifest import ManifestRow
 from src.persistence.manifest_reader import read_manifest_parquet
@@ -50,6 +51,7 @@ class TestManifestParquetSchema:
 
         assert schema == pa.schema([
             ("job_id", pa.string()),
+            ("column_key", pa.string()),
             ("column_id", pa.int64()),
             ("column_name", pa.string()),
             ("to_harmonize", pa.string()),
@@ -95,10 +97,71 @@ class TestManifestParquetSchema:
         assert summary.rows[0].match_fidelity is MatchFidelity.NONE
         assert summary.rows[0].column_name == "diagnosis"
 
+    def test_reader_returns_the_stored_column_key(self, tmp_path: Path) -> None:
+        # Given a manifest row whose column key does not match its output position
+        row = ManifestRow(
+            job_id="job-1",
+            column_key=ColumnKey("col_0003"),
+            column_id=0,
+            column_name="diagnosis",
+            to_harmonize="lung cancer",
+            top_harmonization="Lung Cancer",
+            ontology_id=None,
+            top_harmonizations=["Lung Cancer"],
+            match_fidelity=MatchFidelity.STRONG,
+            error=None,
+            row_indices=[0],
+        )
+        path = tmp_path / "manifest.parquet"
+        assert _write_manifest_parquet(path, [row])
+
+        # When the manifest is read
+        summary = read_manifest_parquet(path)
+
+        # Then the row is unchanged, with the stored key and the output position
+        assert summary is not None
+        assert summary.rows == [row]
+
+    def test_reader_derives_the_column_key_for_a_legacy_manifest(self, tmp_path: Path) -> None:
+        # Given a manifest written before column keys were stored
+        path = tmp_path / "legacy.parquet"
+        legacy_schema = pa.schema([field for field in get_manifest_schema() if field.name != "column_key"])
+        pq.write_table(
+            pa.table(
+                {
+                    "job_id": ["job-1", "job-1"],
+                    "column_id": [0, 12],
+                    "column_name": ["record_id", "diagnosis"],
+                    "to_harmonize": ["R1", "lung cancer"],
+                    "top_harmonization": ["", "Lung Cancer"],
+                    "ontology_id": [None, None],
+                    "top_harmonizations": [[], ["Lung Cancer"]],
+                    "match_fidelity": ["none", "strong"],
+                    "error": [None, None],
+                    "row_indices": [[0], [0]],
+                    "manual_overrides": [[], []],
+                },
+                schema=legacy_schema,
+            ),
+            path,
+        )
+        assert "column_key" not in pq.read_schema(path).names
+
+        # When the manifest is read
+        summary = read_manifest_parquet(path)
+
+        # Then each column key comes from the row's column position, as before
+        assert summary is not None
+        assert [(row.column_id, row.column_key) for row in summary.rows] == [
+            (0, ColumnKey("col_0000")),
+            (12, ColumnKey("col_0012")),
+        ]
+
     def test_writer_emits_empty_legacy_override_field(self, tmp_path: Path) -> None:
         """The provider field remains physical, but review state is not stored in it."""
         row = ManifestRow(
             job_id="job-1",
+            column_key=ColumnKey("col_0000"),
             column_id=0,
             column_name="diagnosis",
             to_harmonize="lung cancer",
@@ -126,6 +189,7 @@ class TestManifestToJson:
         # Given a manifest with an absent ontology identifier.
         row = ManifestRow(
             job_id="job-789",
+            column_key=ColumnKey("col_0000"),
             column_id=0,
             column_name="col_without_extras",
             to_harmonize="value",
@@ -152,3 +216,4 @@ class TestManifestToJson:
             parsed = data[0]
 
             assert parsed["ontology_id"] is None
+            assert parsed["column_key"] == "col_0000"

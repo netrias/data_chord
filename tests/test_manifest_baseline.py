@@ -5,6 +5,7 @@ from dataclasses import asdict
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from src.domain.columns import ColumnKey
 from src.domain.harmonization import MatchFidelity
 from src.domain.manifest import ManifestRow
 
@@ -20,6 +21,7 @@ def test_baseline_selects_recommendation_or_original_without_changing_text(
     # Given: a provider result and original text, including significant whitespace.
     row = ManifestRow(
         job_id="job",
+        column_key=ColumnKey("col_0000"),
         column_id=0,
         column_name="diagnosis",
         to_harmonize=original,
