@@ -7,11 +7,13 @@ import io
 import json
 import zipfile
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 from httpx import AsyncClient
+from openpyxl import Workbook, load_workbook
 
 import src.app.dependencies as deps
 from src.domain.cde import CDEInfo, CdeType
@@ -48,6 +50,8 @@ from src.storage import (
 from tests.conftest import (
     TEST_TARGET_EXTERNAL_VERSION_NUMBER,
     TEST_TARGET_SCHEMA,
+    TEST_XLSX_CONTENT_TYPE,
+    create_xlsx_content,
     review_precondition,
     review_state_payload,
     upload_content,
@@ -499,20 +503,9 @@ def _segmented_fixture():
     )
 
 
-@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
-async def test_segmented_workbook_exports_derived_columns_and_keeps_other_sheets(
-    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Given a workbook whose selected sheet has a stage column, and a second sheet
-    from openpyxl import load_workbook
-
-    from tests.conftest import TEST_XLSX_CONTENT_TYPE, create_xlsx_content
-
-    _install(monkeypatch, _RecordingSegmenter(), _Provider())
-    rows: list[list[object]] = [list(row) for row in csv.reader(io.StringIO(_SOURCE_CSV.decode()))]
-    content = create_xlsx_content({"Patients": rows, "Notes": [["keep"], ["me"]]})
-    file_id = await upload_content(app_client, content, "stages.xlsx", TEST_XLSX_CONTENT_TYPE)
-    analyzed = await app_client.post(
+async def _analyzed_workbook(client: AsyncClient, sheets: dict[str, list[list[object]]]) -> DatasetWorkflowId:
+    file_id = await upload_content(client, create_xlsx_content(sheets), "stages.xlsx", TEST_XLSX_CONTENT_TYPE)
+    analyzed = await client.post(
         "/stage-1/analyze",
         json={
             "file_id": file_id, "data_model_key": TEST_TARGET_SCHEMA,
@@ -520,25 +513,80 @@ async def test_segmented_workbook_exports_derived_columns_and_keeps_other_sheets
         },
     )
     assert analyzed.status_code == 200, analyzed.text
+    return file_id
+
+
+async def _downloaded_workbook(client: AsyncClient, file_id: str) -> Workbook:
+    download = await client.post("/stage-5/download", json={"file_id": file_id})
+    assert download.status_code == 200, download.text
+    with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+        workbook_bytes = archive.read(next(n for n in archive.namelist() if n.endswith(".xlsx")))
+    return load_workbook(io.BytesIO(workbook_bytes))
+
+
+def _harmonized_workbook(file_id: str) -> Workbook:
+    storage, user = deps.get_workflow_storage(), deps.get_user_context()
+    with storage.materialize_artifact(user, file_id, WorkflowFile.HARMONIZED_OUTPUT) as path:
+        return load_workbook(path)
+
+
+def _sheet_values(workbook: Workbook, title: str) -> list[list[object]]:
+    return [list(row) for row in workbook[title].iter_rows(values_only=True)]
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_segmented_workbook_exports_derived_columns_and_keeps_other_sheets(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given a workbook whose selected sheet has a stage column, and a second sheet
+    _install(monkeypatch, _RecordingSegmenter(), _Provider())
+    rows: list[list[object]] = [list(row) for row in csv.reader(io.StringIO(_SOURCE_CSV.decode()))]
+    file_id = await _analyzed_workbook(app_client, {"Patients": rows, "Notes": [["keep"], ["me"]]})
     assert (await _save_choices(app_client, file_id, {"col_0001": _segmentation()})).status_code == 200
 
     # When Stage 3 harmonizes and Stage 5 exports
     assert (await _harmonized(app_client, file_id))["status"] == "succeeded"
-    download = await app_client.post("/stage-5/download", json={"file_id": file_id})
-    assert download.status_code == 200, download.text
+    workbook = await _downloaded_workbook(app_client, file_id)
 
     # Then the selected sheet has the derived columns in place, and the other sheet is kept
-    with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
-        workbook_bytes = archive.read(next(n for n in archive.namelist() if n.endswith(".xlsx")))
-    workbook = load_workbook(io.BytesIO(workbook_bytes))
-    try:
-        patients = [[cell or "" for cell in row] for row in workbook["Patients"].iter_rows(values_only=True)]
-        notes = [list(row) for row in workbook["Notes"].iter_rows(values_only=True)]
-    finally:
-        workbook.close()
-    assert patients == [
+    assert [[cell or "" for cell in row] for row in _sheet_values(workbook, "Patients")] == [
         ["id", "Stage", "System", "site"],
         ["1", "IIIA", "AJCC 8", "Lung"], ["2", "IV", "AJCC 7", "Breast"],
         ["3", "IIIA", "AJCC 8", "Lung"], ["4", "IV", "", "Heart"],
     ]
-    assert notes == [["keep"], ["me"]]
+    assert _sheet_values(workbook, "Notes") == [["keep"], ["me"]]
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_segmented_workbook_keeps_native_numbers_dates_and_formulas(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given a workbook with an int, a date, a float, and formulas that read columns left and right of the
+    # segmented stage column, plus a formula on another sheet that reads the selected sheet
+    _install(monkeypatch, _RecordingSegmenter(), _Provider())
+    visit = datetime(2024, 3, 1, 9, 30)
+    patients: list[list[object]] = [
+        ["id", "stage", "visit", "score", "double_id", "score_x10"],
+        [1, "IIIA (AJCC 8)", visit, 2.5, "=A2*2", "=D2*10"],
+        [2, "iv", visit, 4.0, "=A3*2", "=SUM($D$2:D3)"],
+    ]
+    file_id = await _analyzed_workbook(app_client, {"Patients": patients, "Notes": [["=Patients!D2"]]})
+    overrides: dict[str, str | None] = {f"col_000{index}": None for index in (0, 2, 3, 4, 5)}
+    saved = await _save_choices(app_client, file_id, {"col_0001": _segmentation()}, overrides)
+    assert saved.status_code == 200, saved.text
+
+    # When Stage 3 harmonizes and Stage 5 exports
+    assert (await _harmonized(app_client, file_id))["status"] == "succeeded"
+
+    # Then, in both the Stage 3 output and the export, only the stage column changed: other cells keep their
+    # native types and values, and formulas still read the same cells after the derived columns were inserted
+    expected_patients: list[list[object]] = [
+        ["id", "Stage", "System", "visit", "score", "double_id", "score_x10"],
+        [1, "IIIA", "AJCC 8", visit, 2.5, "=A2*2", "=E2*10"],
+        [2, "IV", None, visit, 4, "=A3*2", "=SUM($E$2:E3)"],
+    ]
+    for workbook in (_harmonized_workbook(file_id), await _downloaded_workbook(app_client, file_id)):
+        values = _sheet_values(workbook, "Patients")
+        assert values == expected_patients
+        assert [type(value) for value in values[1]] == [int, str, str, datetime, float, str, str]
+        assert _sheet_values(workbook, "Notes") == [["=Patients!E2"]]

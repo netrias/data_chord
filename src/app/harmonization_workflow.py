@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from netrias_client import TabularColumn, TabularDataset, TabularFormat, read_tabular, write_tabular
+from netrias_client import TabularColumn, TabularDataset, read_tabular
 
 from src.app.harmonization_job_state import (
     HarmonizationArtifactVersions,
@@ -48,6 +48,7 @@ from src.persistence.segmented_dataset_store import (
     save_segmented_dataset,
     write_segmented_dataset,
 )
+from src.persistence.segmented_tabular import write_segmented_tabular
 from src.persistence.tabular_output import write_tabular_changes
 from src.persistence.workflow_artifacts import open_upload_artifact, save_harmonized_artifacts
 from src.persistence.workflow_state_store import LoadedWorkflowState
@@ -171,7 +172,10 @@ class HarmonizationWorkflow:
         segmented = build_segmented_dataset(prepared.original, segmentations, results)
         tabular_path = worker_path.with_name(f"{worker_path.stem}.segmented{worker_path.suffix}")
         segmented_path = worker_path.with_name(f"{worker_path.stem}.segmented{SEGMENTED_DATASET_SUFFIX}")
-        await run_file_operation(_write_segmented_tabular, tabular_path, segmented, prepared.upload.saved_path)
+        await run_file_operation(
+            write_segmented_tabular,
+            tabular_path, prepared.upload.saved_path, prepared.original, segmented, segmentations,
+        )
         await run_file_operation(write_segmented_dataset, segmented_path, segmented)
         return _HarmonizationInput(segmented, tabular_path, segmented_path)
 
@@ -344,12 +348,6 @@ async def _apply_column_renames_to_output(
         raise RuntimeError("Harmonized output columns do not match the harmonized dataset")
     renamed = apply_column_renames_to_dataset(replace(dataset, columns=columns), column_renames)
     await run_file_operation(write_tabular_changes, output_path, output_path, dataset, renamed)
-
-
-def _write_segmented_tabular(path: Path, dataset: TabularDataset, upload: Path) -> None:
-    """Write the segmented dataset in the upload's format; a workbook keeps its other sheets."""
-    template = upload if dataset.source_format is TabularFormat.XLSX else None
-    write_tabular(path, dataset, template_path=template)
 
 
 def _compute_row_adjustment(row: ManifestRow, pv_set: frozenset[str]) -> ManifestPvAdjustment | None:

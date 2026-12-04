@@ -8,8 +8,9 @@ from pathlib import Path
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from netrias_client import TabularDataset, TabularFormat, dataset_from_rows
+from netrias_client import TabularDataset, TabularFormat, dataset_from_rows, read_tabular
 from netrias_client._tabular import column_index_from_key
+from openpyxl import Workbook, load_workbook
 
 from src.domain.cde import CDEInfo, CdeType
 from src.domain.cde_catalog import CdeCatalog
@@ -36,6 +37,7 @@ from src.domain.segmentation import (
 from src.domain.workflow_state import ConfirmedMappingChoices, WorkflowState, WorkflowStateSchemaError
 from src.integrations.fake_segmenter import FakeSegmenter
 from src.persistence.segmented_dataset_store import read_segmented_dataset, write_segmented_dataset
+from src.persistence.segmented_tabular import write_segmented_tabular
 from src.settings import ConfigurationError, RuntimeProfile, _validate_segmentation
 
 _FILE_ID = "abcdef0123456789abcdef0123456789"
@@ -409,3 +411,50 @@ def test_segmentation_flag_is_rejected_in_hosted_without_dev_mode(
     # Then startup fails with the violated rule
     with pytest.raises(ConfigurationError, match=match):
         _validate_segmentation(RuntimeProfile.HOSTED)
+
+
+def test_segmented_workbook_shifts_only_references_into_the_segmented_sheet(tmp_path: Path) -> None:
+    # Given a sheet with a space in its name whose column B is segmented, and formulas on it and another sheet
+    upload = tmp_path / "upload.xlsx"
+    workbook = Workbook()
+    patients = workbook.active
+    assert patients is not None
+    patients.title = "My Patients"
+    patients.append(["id", "stage", "score", "f"])
+    patients.append([1, "IIIA (AJCC 8)", 3, "=SUM(C:C)+SUM(1:1)+TAX+C2+'My Patients'!C2+Other!C2+Table1[x]"])
+    other = workbook.create_sheet("Other")
+    other.append(["=C1+'My Patients'!$C$1:D2+'My Patients'!A1"])
+    workbook.save(upload)
+    original = read_tabular(upload, sheet_name="My Patients")
+    spec = _spec()
+    segmented = build_segmented_dataset(
+        original, {_SOURCE: spec}, {_SOURCE: SegmentationResult({"IIIA (AJCC 8)": {_A: "IIIA", _B: "AJCC 8"}})},
+    )
+
+    # When the segmented copy is written
+    output = tmp_path / "segmented.xlsx"
+    write_segmented_tabular(output, upload, original, segmented, {_SOURCE: spec})
+
+    # Then cells move right of the derived columns, and only references into that sheet's moved columns change
+    written = load_workbook(output)
+    assert [list(row) for row in written["My Patients"].iter_rows(values_only=True)] == [
+        ["id", "Stage", "System", "score", "f"],
+        [1, "IIIA", "AJCC 8", 3, "=SUM(D:D)+SUM(1:1)+TAX+D2+'My Patients'!D2+Other!C2+Table1[x]"],
+    ]
+    assert written["Other"]["A1"].value == "=C1+'My Patients'!$D$1:E2+'My Patients'!A1"
+    assert written.calculation.fullCalcOnLoad is True
+
+
+def test_segmented_text_copy_is_the_segmented_dataset(tmp_path: Path) -> None:
+    # Given a CSV dataset with a segmented column
+    original = _dataset([["1", "IIIA (AJCC 8)", "Lung"]])
+    segmented = build_segmented_dataset(
+        original, {_SOURCE: _spec()}, {_SOURCE: SegmentationResult({"IIIA (AJCC 8)": {_A: "IIIA", _B: "AJCC 8"}})},
+    )
+
+    # When the segmented copy is written
+    output = tmp_path / "segmented.csv"
+    write_segmented_tabular(output, tmp_path / "unused.csv", original, segmented, {_SOURCE: _spec()})
+
+    # Then it holds the segmented dataset as text, like any CSV output
+    assert output.read_text() == "id,Stage,System,site\n1,IIIA,AJCC 8,Lung\n"

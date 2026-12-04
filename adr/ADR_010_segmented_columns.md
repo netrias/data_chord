@@ -49,6 +49,28 @@ durable form that later stages read, and an audit link back to their source.
    recompute it. A segmenter failure fails the job with the generic safe
    message.
 
+   Stage 3 harmonizes a copy of the upload in which each segmented source
+   column is replaced by its derived columns. For a workbook, the copy is the
+   upload opened with formulas (not cached values): Stage 3 inserts the extra
+   columns, writes only the derived headers and cells, and leaves every other
+   cell as it was, so numbers, dates and formulas keep their native types.
+   Formula references into the moved columns of the selected sheet are shifted,
+   from any sheet. CSV and TSV hold only text, so the copy is the segmented
+   dataset written as text, the same round trip as an unsegmented output.
+
+   The workbook copy goes through an openpyxl load and save. That has limits,
+   which apply only to workbooks with segmentations:
+   - Charts, images and other drawings are dropped.
+   - Formulas lose their cached values; the workbook asks the spreadsheet to
+     recalculate on open. Until then, a reader that uses cached values (Stage 5
+     reads the output this way) sees an empty formula cell, as it does for any
+     formula without a cached value.
+   - Only cell formulas are shifted. Defined names, merged cells, conditional
+     formats, data validations, column widths and chart ranges keep their old
+     columns.
+   - A formula that read a segmented source column reads its first derived
+     column.
+
 5. **Provenance.** Manifest rows for derived columns store the derived
    `column_key`; the key itself names its source. The CDE mapping audit has one
    `segmented` entry per derived column with `source_column_key` and the
@@ -63,7 +85,15 @@ durable form that later stages read, and an audit link back to their source.
    save path. With the flag off, a request with segmentations gets 422: the
    failure contract keeps 403 for ownership. Until the agent ships, settings
    allow the flag only in the portable profile or with `DEV_MODE=true`. The
-   programmatic API cannot create segmentations.
+   programmatic API cannot create segmentations. The flag gates only creation:
+   segmentations already stored in a plan are still harmonized, reviewed and
+   exported when the flag is off.
+
+8. **Names.** A part's output name follows the rename rule
+   (`clean_output_name`: surrounding spaces are removed). A blank name or a
+   name repeated within one segmentation is rejected. A part may share a name
+   with another output column, because duplicate output headers are valid
+   (ADR 009).
 
 ## Consequences
 
