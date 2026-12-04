@@ -13,7 +13,17 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from src.domain.cde import CdeType, is_rename_only
 from src.domain.cde_catalog import CdeCatalog
@@ -22,7 +32,7 @@ from src.domain.columns import ColumnKey, column_key_from_string
 from src.domain.data_model_version_reference import DataModelVersionReference
 from src.domain.dataset_workflow_ids import DatasetWorkflowId, dataset_workflow_id_from_value
 from src.domain.manifest import ColumnMappingManifest, ColumnMappingRecord, RecommendationSource
-from src.domain.segmentation import SegmentationSpec, SegmentPart
+from src.domain.segmentation import SegmentationSpec, SegmentPart, derived_column_from_key
 from src.domain.tabular_column_renames import ResolvedTabularColumn
 from src.domain.workflow_state import ConfirmedMappingChoices
 from src.storage import (
@@ -121,6 +131,29 @@ class CdeMappingEntryStore(BaseModel):
     maps_values: StrictBool
     source_column_key: StrictStr | None = Field(default=None, min_length=1)
     segmentation_examples: list[SegmentationExampleValueStore] | None = None
+
+    @model_validator(mode="after")
+    def _check_entry_kind(self) -> Self:
+        """Each entry is one of three kinds; reject fields that belong to another kind."""
+        segmented = self.mapping_source is MappingSource.SEGMENTED
+        if segmented and self.source_column_key is not None:
+            derived = derived_column_from_key(column_key_from_string(self.column_key))
+            if derived is None or str(derived.source_key) != self.source_column_key:
+                raise ValueError("a derived entry needs a derived column key from its source")
+            if self.output_column_name is None:
+                raise ValueError("a derived entry needs an output column name")
+            return self
+        if segmented:
+            if self.output_column_name is not None or self.cde_key is not None or self.cde_id is not None:
+                raise ValueError("a segmented source entry has no output column or CDE")
+            if self.segmentation_examples is not None:
+                raise ValueError("a segmented source entry has no examples")
+            return self
+        if self.output_column_name is None:
+            raise ValueError("a mapping entry needs an output column name")
+        if self.source_column_key is not None or self.segmentation_examples is not None:
+            raise ValueError("only a derived entry has segmentation fields")
+        return self
 
     @classmethod
     def from_domain(cls, entry: CdeMappingEntry) -> Self:
