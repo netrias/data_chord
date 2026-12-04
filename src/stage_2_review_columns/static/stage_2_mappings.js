@@ -22,6 +22,7 @@ import {
 } from '/assets/shared/storage-keys.js';
 import { prepareSearchCandidate, scoreSearch } from '/assets/shared/fuzzy-search.js';
 import { escapeHtml } from '/assets/shared/html.js';
+import { openSegmentDialog, splitDemoHtml } from './segment_dialog.js';
 
 /* ─── Configuration ──────────────────────────────────────── */
 const config = window.stageTwoConfig ?? {};
@@ -34,6 +35,8 @@ const choicesEndpoint = config.choicesEndpoint ?? '/stage-2/choices';
 const harmonizeEndpoint = config.harmonizeEndpoint ?? '/stage-3/harmonize';
 const columnDetailBase = config.columnDetailBase ?? '/stage-2/column-detail';
 const analysisStateBase = config.analysisStateBase ?? '/stage-1/analysis';
+const segmentationEnabled = config.segmentationEnabled === true;
+const segmentationCheckEndpoint = config.segmentationCheckEndpoint ?? '/stage-2/segmentation/check';
 
 const cdeCatalog = (config.cdeCatalog ?? []).map((c) => ({
   key: c.cde_key,
@@ -125,6 +128,12 @@ const state = {
   renameOverrides: new Map(),
   renameTargets: new Map(),
   renamePickerOpen: false,
+  // Source column key -> {parts, examples}, in the shape POST /stage-2/choices takes.
+  segmentations: new Map(),
+  // Source column key -> the value the dialog's sentence showed. Browser-only.
+  segmentationValues: new Map(),
+  pvsByCde: new Map(),
+  justSegmented: null,
 };
 
 /* ─── Storage helpers ────────────────────────────────────── */
@@ -149,6 +158,8 @@ const _persistReviewChoices = () => {
     ...state.payload,
     manual_overrides: _manualOverridesPayload(),
     column_renames: _columnRenamesPayload(),
+    segmentations: Object.fromEntries(state.segmentations),
+    segmentation_values: Object.fromEntries(state.segmentationValues),
   };
   _savePayloadToStorage(state.payload);
 };
@@ -190,7 +201,13 @@ const _effectiveCde = (column) => {
   return _topAiCdeKey(column);
 };
 
+const _isSegmented = (colKey) => state.segmentations.has(colKey);
+
+// A segmented column's own mapping no longer applies; its parts decide the outcome.
+const _isMappingLocked = (colKey) => _isLocked() || _isSegmented(colKey);
+
 const _effectiveOutcome = (column) => {
+  if (_isSegmented(_columnKey(column))) return OUTCOME.REWRITE;
   const cde = _effectiveCde(column);
   if (!cde) return OUTCOME.UNCHANGED;
   const meta = cdeByKey.get(cde);
@@ -507,6 +524,7 @@ const _ghostRowHtml = (col) => {
       <div class="mapping-row-status ${OUTCOME_CLASS[outcome]}">${OUTCOME_ICON[outcome]}</div>
       ${target}
       <div class="mapping-row-fit mapping-row-fit--empty">—</div>
+      ${segmentationEnabled ? '<div></div>' : ''}
       <div class="mapping-row-chev"></div>
     </div>
   `;
@@ -671,8 +689,9 @@ const renderRows = () => {
 };
 
 const _rowHtml = (col) => {
-  const outcome = _effectiveOutcome(col);
   const colKey = _columnKey(col);
+  if (_isSegmented(colKey)) return _segmentedRowHtml(col);
+  const outcome = _effectiveOutcome(col);
   const colLabel = _columnLabel(col);
   const seen = state.seenColumns.has(colKey);
   const override = state.overrides.get(colKey);
@@ -692,9 +711,122 @@ const _rowHtml = (col) => {
       <div class="mapping-row-status ${OUTCOME_CLASS[outcome]}" data-fast-tooltip="${_escHtml(OUTCOME_TIP[outcome])}">${OUTCOME_ICON[outcome]}</div>
       ${target}
       ${fit}
+      ${_segmentCellHtml(colKey)}
       <div class="mapping-row-chev"${seen ? ' data-fast-tooltip="Reviewed"' : ''}>${seen ? '✓' : '›'}</div>
     </div>
   `;
+};
+
+/* ─── Segmentation (rows and dialog) ─────────────────────── */
+const SPLIT_ICON_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8h5"/><path d="M6.5 8l4.5-4h3"/><path d="M6.5 8l4.5 4h3"/><path d="M12.5 2.5l1.5 1.5-1.5 1.5"/><path d="M12.5 10.5l1.5 1.5-1.5 1.5"/></svg>';
+
+const _segmentCellHtml = (colKey) => {
+  if (!segmentationEnabled) return '';
+  const done = _isSegmented(colKey);
+  const tip = done ? '' : `<div class="seg-tip" role="tooltip">${splitDemoHtml('tip')}<p class="seg-tip-cap">Split one column into several.</p></div>`;
+  return `
+    <div class="seg-cell-btn">
+      <button type="button" class="seg-row-btn${done ? ' is-done' : ''}" data-segment="${_escHtml(colKey)}" ${_isLocked() ? 'disabled' : ''}>${SPLIT_ICON_SVG}<span>${done ? 'Edit' : 'Segment'}</span></button>
+      ${tip}
+    </div>
+  `;
+};
+
+const _segmentedRowHtml = (col) => {
+  const colKey = _columnKey(col);
+  const colLabel = _columnLabel(col);
+  const parts = state.segmentations.get(colKey).parts;
+  const flash = state.justSegmented === colKey ? ' mapping-row--just-applied' : '';
+  const children = parts.map((part) => {
+    const letter = part.letter.toLowerCase();
+    return `
+      <div class="mapping-child-row" data-parent="${_escHtml(colKey)}">
+        <div class="mapping-child-col"><span class="mapping-child-tree" aria-hidden="true"></span><span class="seg-lt seg-lt--${_escHtml(letter)}">${_escHtml(part.letter)}</span><span class="mapping-child-name">${_escHtml(part.output_name)}</span></div>
+        <div class="mapping-row-status ${OUTCOME_CLASS[OUTCOME.REWRITE]}" data-fast-tooltip="${_escHtml(OUTCOME_TIP[OUTCOME.REWRITE])}">${OUTCOME_ICON[OUTCOME.REWRITE]}</div>
+        <span class="mapping-row-target"><span class="mapping-row-target-text">${_escHtml(cdeByKey.get(part.cde_key)?.label ?? part.cde_key)}</span></span>
+        <div class="mapping-row-fit mapping-row-fit--empty">—</div>
+        <div></div><div></div>
+      </div>
+    `;
+  }).join('');
+  return `
+    <div class="mapping-row mapping-row--segmented${flash}" data-key="${_escHtml(colKey)}" data-outcome="${OUTCOME.REWRITE}" data-has-values="${_hasValues(col) ? '1' : '0'}">
+      <div class="mapping-row-col" data-fast-tooltip="${_escHtml(colLabel)}"><span class="mapping-row-col-text">${_escHtml(colLabel)}</span></div>
+      <div class="mapping-row-status mapping-ico--split" data-fast-tooltip="Split into new columns">${SPLIT_ICON_SVG}</div>
+      <span class="mapping-row-target mapping-row-target--split">${parts.length} new columns</span>
+      <div class="mapping-row-fit mapping-row-fit--empty">—</div>
+      ${_segmentCellHtml(colKey)}
+      <div class="mapping-row-chev">›</div>
+    </div>
+    ${children}
+  `;
+};
+
+const _pvCdes = () => cdeCatalog
+  .filter((cde) => cde.type === 'pv')
+  .map((cde) => ({ key: cde.key, label: cde.label, description: cde.description }));
+
+const _loadPvs = async (colKey, cdeKey) => {
+  if (state.pvsByCde.has(cdeKey)) return state.pvsByCde.get(cdeKey);
+  const url = new URL(`${columnDetailBase}/${encodeURIComponent(state.payload.file_id)}/${encodeURIComponent(colKey)}`, window.location.origin);
+  url.searchParams.set('selected_cde_key', cdeKey);
+  const response = await fetch(url.toString());
+  if (!response.ok) throw new Error(`column-detail ${response.status}`);
+  const pvs = (await response.json()).selected_pvs ?? [];
+  state.pvsByCde.set(cdeKey, pvs);
+  return pvs;
+};
+
+const _runSegmentationCheck = async (colKey, body) => {
+  const response = await fetch(segmentationCheckEndpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ file_id: state.payload.file_id, source_column_key: colKey, ...body }),
+  });
+  if (!response.ok) throw new Error(`segmentation check ${response.status}`);
+  return response.json();
+};
+
+const _openSegmentation = async (colKey, trigger) => {
+  if (_isLocked()) return;
+  const col = (state.payload?.columns ?? []).find((c) => _columnKey(c) === colKey);
+  if (!col) return;
+  await _ensureColumnDetail(colKey);
+  const values = (state.detailByColumn.get(colKey)?.profile?.distinct_values ?? []).map((item) => item.value);
+  const spec = state.segmentations.get(colKey);
+  openSegmentDialog({
+    column: { key: colKey, label: _columnLabel(col) },
+    values,
+    cdes: _pvCdes(),
+    aiKeys: _aiCdeKeys(col),
+    existing: spec ? { spec, preferredValue: state.segmentationValues.get(colKey) ?? null } : null,
+    loadPvs: (cdeKey) => _loadPvs(colKey, cdeKey),
+    runCheck: (body) => _runSegmentationCheck(colKey, body),
+    onApply: ({ spec: applied, preferredValue }) => {
+      state.segmentations.set(colKey, applied);
+      state.segmentationValues.set(colKey, preferredValue);
+      state.justSegmented = colKey;
+      _afterSegmentationChange(colKey);
+    },
+    onRemove: () => {
+      state.segmentations.delete(colKey);
+      state.segmentationValues.delete(colKey);
+      _afterSegmentationChange(colKey);
+    },
+    onClose: () => {
+      document.body.classList.remove('lock');
+      trigger?.isConnected && trigger.focus();
+    },
+  });
+  document.body.classList.add('lock');
+};
+
+const _afterSegmentationChange = (colKey) => {
+  _persistReviewChoices();
+  renderRows();
+  renderFilterTrigger();
+  rowsEl.querySelector(`[data-segment="${CSS.escape(colKey)}"]`)?.focus();
+  state.justSegmented = null;
 };
 
 const _overlapCellHtml = (col) => {
@@ -712,6 +844,12 @@ const _overlapCellHtml = (col) => {
 };
 
 rowsEl.addEventListener('click', (e) => {
+  const segmentButton = e.target.closest('[data-segment]');
+  if (segmentButton) {
+    void _openSegmentation(segmentButton.dataset.segment, segmentButton);
+    return;
+  }
+  if (e.target.closest('.seg-tip')) return;
   const row = e.target.closest('.mapping-row');
   if (!row) return;
   openTakeover(row.dataset.key);
@@ -814,7 +952,7 @@ const _renameIndicatorHtml = (col, colKey, cde) => {
     if (!cde) return '';
     const defaultTarget = cdeByKey.get(cde)?.label ?? cde;
     if (defaultTarget === originalName) return '';
-    if (_isLocked()) {
+    if (_isMappingLocked(colKey)) {
       return `
         <span class="takeover-rename-off takeover-rename-off--locked">
           Rename available → ${_escHtml(defaultTarget)}
@@ -832,17 +970,17 @@ const _renameIndicatorHtml = (col, colKey, cde) => {
   return `
     <div class="takeover-rename-row">
       <span class="takeover-rename-arrow">→</span>
-      <button class="takeover-rename-pick" data-action="open-rename-picker" title="Change rename target" ${_isLocked() ? 'disabled' : ''}>
+      <button class="takeover-rename-pick" data-action="open-rename-picker" title="Change rename target" ${_isMappingLocked(colKey) ? 'disabled' : ''}>
         <span class="takeover-rename-target">${_escHtml(targetName)}</span>
         <span class="takeover-rename-caret">▾</span>
       </button>
-      <button class="takeover-rename-btn" data-action="toggle-rename" title="Disable rename for this column" ${_isLocked() ? 'disabled' : ''}>✕</button>
+      <button class="takeover-rename-btn" data-action="toggle-rename" title="Disable rename for this column" ${_isMappingLocked(colKey) ? 'disabled' : ''}>✕</button>
     </div>
   `;
 };
 
 const _openRenameDropdown = (colKey) => {
-  if (_isLocked()) return;
+  if (_isMappingLocked(colKey)) return;
   _closePicker();
   const wrap = takeoverCardEl.querySelector('.takeover-rename-row') ?? takeoverCardEl.querySelector('.takeover-head-names');
   if (!wrap) return;
@@ -1030,7 +1168,7 @@ const _targetPaneHtml = (col, cde, detail, profile) => {
       ${_conformSummaryHtml(col, cde, detail, profile)}
     </div>
     <div class="cde-picker-wrap" id="pickerWrap">
-      <button class="cde-picker" id="cdePicker" ${_isLocked() ? 'disabled' : ''}>${pickerInner}</button>
+      <button class="cde-picker" id="cdePicker" ${_isMappingLocked(colKey) ? 'disabled' : ''}>${pickerInner}</button>
     </div>
   `;
 
@@ -1065,7 +1203,7 @@ const _targetPaneHtml = (col, cde, detail, profile) => {
 
 /* ─── Picker dropdown (sorted by match count, with descriptions) ─ */
 const _togglePicker = () => {
-  if (_isLocked()) return;
+  if (_isMappingLocked(state.takeoverKey)) return;
   if (state.pickerOpen) { _closePicker(); return; }
   _closeRenameDropdown();
   const colKey = state.takeoverKey;
@@ -1215,7 +1353,7 @@ const _optHtml = (c, kind, totalDistinct) => {
 };
 
 const _pickOverride = (colKey, value) => {
-  if (_isLocked()) return;
+  if (_isMappingLocked(colKey)) return;
   const col = (state.payload?.columns ?? []).find((c) => _columnKey(c) === colKey);
   const aiKey = col ? _topAiCdeKey(col) : null;
   const normalizedValue = _normalizeOverrideValue(value);
@@ -1237,7 +1375,7 @@ const _bindTakeoverEvents = (col) => {
       else if (action === 'prev') void navigate(-1);
       else if (action === 'next') void navigate(1);
       else if (action === 'toggle-rename') {
-        if (_isLocked()) return;
+        if (_isMappingLocked(colKey)) return;
         const current = _isRenameActive(colKey);
         state.renameOverrides.set(colKey, !current);
         _closeRenameDropdown();
@@ -1245,7 +1383,7 @@ const _bindTakeoverEvents = (col) => {
         renderTakeover();
         renderRows();
       } else if (action === 'open-rename-picker') {
-        if (_isLocked()) return;
+        if (_isMappingLocked(colKey)) return;
         e.stopPropagation();
         if (state.renamePickerOpen) _closeRenameDropdown();
         else _openRenameDropdown(colKey);
@@ -1339,6 +1477,8 @@ const _submitHarmonize = async () => {
     manual_overrides: overrides,
     column_renames: columnRenames,
   };
+  // Every save carries the segmentations, so a re-save never drops them.
+  if (state.segmentations.size) choicesBody.segmentations = Object.fromEntries(state.segmentations);
 
   let job;
   try {
@@ -1463,6 +1603,8 @@ const _init = async () => {
   state.renameTargets = new Map(
     Object.entries(payload.column_renames ?? {}).filter(([, value]) => typeof value === 'string')
   );
+  state.segmentations = new Map(Object.entries(payload.segmentations ?? {}));
+  state.segmentationValues = new Map(Object.entries(payload.segmentation_values ?? {}));
   _renderLockBanner();
   renderFilterTrigger();
   renderRows();

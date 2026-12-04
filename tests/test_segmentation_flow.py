@@ -930,3 +930,21 @@ async def test_check_reports_a_segmenter_failure_as_503_with_a_safe_message(
     assert (response.status_code, response.json()["detail"]) == (503, GENERIC_API_ERROR_DETAIL)
     assert "secret" not in response.text
     assert _stored_versions(file_id) == stored_before
+
+
+@pytest.mark.parametrize(("flag", "enabled"), [("false", False), ("true", True)])
+async def test_stage_two_page_offers_segmentation_only_when_enabled(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch, flag: str, enabled: bool,
+) -> None:
+    # Given an analyzed upload and the segmentation flag set one way
+    monkeypatch.setenv("DATA_CHORD_SEGMENTATION_ENABLED", flag)
+    file_id = await _analyzed(app_client)
+
+    # When the browser loads the Stage 2 page
+    response = await app_client.get(f"/stage-2?file_id={file_id}")
+
+    # Then the page config tells the script whether to show Segment buttons, and the dialog styles load only then
+    assert response.status_code == 200, response.text
+    assert f"segmentationEnabled: {json.dumps(enabled)}," in response.text
+    assert ("segment_dialog.css" in response.text) is enabled
+    assert ("mapping-list--segmentable" in response.text) is enabled
