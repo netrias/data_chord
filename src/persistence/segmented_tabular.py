@@ -19,7 +19,7 @@ from openpyxl import load_workbook
 from openpyxl.cell.cell import Cell, MergedCell
 from openpyxl.formula.tokenizer import Token, Tokenizer, TokenizerError
 from openpyxl.utils.cell import column_index_from_string, get_column_letter
-from openpyxl.worksheet.formula import ArrayFormula
+from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 from openpyxl.worksheet.worksheet import Worksheet
 
 from src.domain.columns import ColumnKey, column_positions
@@ -31,6 +31,12 @@ _CELL_END: Final = r"(\$?)([A-Z]{1,3})(\$?\d+)"
 _COLUMN_END: Final = r"(\$?)([A-Z]{1,3})()"
 _REFERENCE: Final = re.compile(
     rf"^{_CELL_END}(?::{_CELL_END})?$|^{_COLUMN_END}:{_COLUMN_END}$", re.IGNORECASE | re.ASCII
+)
+
+# Excel also accepts a sheet qualifier on each end of an A1 range.
+_QUALIFIED_CELL: Final = r"(?:'(?:[^']|'')+'|[^'!:]+)!\$?[A-Z]{1,3}\$?\d+"
+_QUALIFIED_RANGE: Final = re.compile(
+    rf"^({_QUALIFIED_CELL}):({_QUALIFIED_CELL})$", re.IGNORECASE | re.ASCII
 )
 
 
@@ -135,7 +141,13 @@ def _write_text(cell: Cell | MergedCell, text: str) -> None:
 
 def _formula_cells(worksheet: Worksheet) -> Iterator[Cell]:
     # iter_rows materializes even the gaps between cells on sparse worksheets.
-    return (cell for cell in worksheet._cells.values() if isinstance(cell, Cell) and cell.data_type == "f")
+    for cell in worksheet._cells.values():
+        if not isinstance(cell, Cell) or cell.data_type != "f":
+            continue
+        if isinstance(cell.value, DataTableFormula):
+            # What-if tables carry separate range and input references beyond the formula tokens.
+            raise UnsupportedWorkbookFormulaError()
+        yield cell
 
 
 def _shift_formulas(worksheet: Worksheet, segmented_sheet: str, shift: _ColumnShift) -> None:
@@ -163,10 +175,17 @@ def _shift_formula(formula: str, home_sheet: str, segmented_sheet: str, shift: _
     for token in tokenizer.items:
         if token.type != Token.OPERAND or token.subtype != Token.RANGE:
             continue
-        shifted = _shift_reference(token.value, home_sheet, segmented_sheet, shift)
+        shifted = _shift_range(token.value, home_sheet, segmented_sheet, shift)
         changed = changed or shifted != token.value
         token.value = shifted
     return str(tokenizer.render()) if changed else formula
+
+
+def _shift_range(reference: str, home_sheet: str, segmented_sheet: str, shift: _ColumnShift) -> str:
+    qualified = _QUALIFIED_RANGE.fullmatch(reference)
+    if qualified is None:
+        return _shift_reference(reference, home_sheet, segmented_sheet, shift)
+    return ":".join(_shift_reference(end, home_sheet, segmented_sheet, shift) for end in qualified.groups())
 
 
 def _shift_reference(reference: str, home_sheet: str, segmented_sheet: str, shift: _ColumnShift) -> str:
