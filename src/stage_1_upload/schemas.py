@@ -6,7 +6,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-from src.api.schemas import DatasetWorkflowIdField
+from src.api.schemas import DatasetWorkflowIdField, SegmentationPayload
 from src.domain.cde import ModelSuggestion
 from src.domain.data_model_version_reference import DataModelVersionReference
 from src.domain.manifest import ConfidenceBucket
@@ -80,3 +80,4 @@ class AnalyzeResponse(BaseModel):
     cde_targets: dict[str, list[ModelSuggestion]]
     manual_overrides: dict[str, str | None] = Field(default_factory=dict)
     column_renames: dict[str, str] = Field(default_factory=dict)
+    segmentations: dict[str, SegmentationPayload] = Field(default_factory=dict)

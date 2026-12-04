@@ -17,6 +17,7 @@ from httpx import AsyncClient
 from openpyxl import Workbook, load_workbook
 
 import src.app.dependencies as deps
+from backend.app.error_handlers import GENERIC_API_ERROR_DETAIL
 from src.domain.cde import CDEInfo, CdeType
 from src.domain.cde_catalog import CdeCatalog
 from src.domain.columns import column_key_from_string
@@ -734,3 +735,198 @@ async def test_segmented_workbook_keeps_native_numbers_dates_and_formulas(
         assert values == expected_patients
         assert [type(value) for value in values[1]] == [int, str, str, datetime, float, str, str]
         assert _sheet_values(workbook, "Notes") == [["=Patients!E2"]]
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_analysis_state_returns_saved_segmentations(
+    app_client: AsyncClient,
+) -> None:
+    # Given a saved segmentation
+    file_id = await _analyzed(app_client)
+    initial = await app_client.get(f"/stage-1/analysis/{file_id}")
+    assert initial.status_code == 200 and initial.json()["segmentations"] == {}
+    assert (await _save_choices(app_client, file_id, {"col_0001": _segmentation()})).status_code == 200
+
+    # When Stage 2 reloads the analysis state
+    response = await app_client.get(f"/stage-1/analysis/{file_id}")
+
+    # Then the segmentation comes back in the shape Stage 2 saves
+    assert response.status_code == 200, response.text
+    assert response.json()["segmentations"] == {"col_0001": _segmentation()}
+
+
+# Five distinct present values in row order, a duplicate, and a blank cell.
+_CHECK_CSV = b"id,stage\n1,IIIA (AJCC 8)\n2,\n3,IV (AJCC 7)\n4,IIIA (AJCC 8)\n5,iv\n6,IIB (AJCC 8)\n7,I (AJCC 6)\n"
+_CHECK_PARTS = [
+    {"letter": "A", "cde_key": "tumor_stage", "output_name": "Stage"},
+    {"letter": "B", "cde_key": "staging_system", "output_name": "System"},
+]
+
+
+class _SpecRecordingSegmenter:
+    """Record each spec and its values; fail on request with provider text that must not leak."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.calls: list[tuple[SegmentationSpec, tuple[str, ...]]] = []
+        self._fail = fail
+
+    async def segment(self, spec: SegmentationSpec, distinct_values: tuple[str, ...]) -> SegmentationResult:
+        self.calls.append((spec, distinct_values))
+        if self._fail:
+            raise SegmentationError("secret provider text")
+        return await FakeSegmenter().segment(spec, distinct_values)
+
+
+async def _check(client: AsyncClient, file_id: str, extra: dict[str, object] | None = None):
+    return await client.post(
+        "/stage-2/segmentation/check",
+        json={"file_id": file_id, "source_column_key": "col_0001", "parts": _CHECK_PARTS, **(extra or {})},
+    )
+
+
+def _stored_versions(file_id: str) -> dict[WorkflowFile, object]:
+    """The version of every durable workflow file, so a test can prove nothing was written."""
+    storage, user = deps.get_workflow_storage(), deps.get_user_context()
+    versions: dict[WorkflowFile, object] = {}
+    for kind in WorkflowFile:
+        if kind.is_json:
+            stored = storage.read_json(user, file_id, kind)
+            versions[kind] = stored.version if stored is not None else None
+        else:
+            versions[kind] = storage.artifact_version(user, file_id, kind)
+    return versions
+
+
+@pytest.mark.usefixtures("segmentation_model")
+async def test_check_is_rejected_when_segmentation_is_off(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given an analyzed upload, with segmentation not enabled
+    segmenter = _SpecRecordingSegmenter()
+    monkeypatch.setattr(deps, "_segmenter", segmenter)
+    file_id = await _analyzed(app_client, _CHECK_CSV)
+
+    # When the browser checks a draft segmentation
+    response = await _check(app_client, file_id)
+
+    # Then the request is invalid and the segmenter is not called
+    assert (response.status_code, response.json()["detail"]) == (422, GENERIC_API_ERROR_DETAIL)
+    assert segmenter.calls == []
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"parts": [_CHECK_PARTS[0]]},
+        {"parts": [_CHECK_PARTS[0], {"letter": "B", "cde_key": "free_text", "output_name": "Notes"}]},
+        {"parts": [_CHECK_PARTS[0], {"letter": "C", "cde_key": "staging_system", "output_name": "System"}]},
+        {"source_column_key": "col_0009"},
+        {"examples": [{"source_value": "iv", "parts": {"C": "IV"}}]},
+    ],
+    ids=["one-part", "pass-through-cde", "letter-gap", "unknown-column", "unknown-example-letter"],
+)
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_check_rejects_an_invalid_draft_with_422(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch, extra: dict[str, object],
+) -> None:
+    # Given an analyzed upload with segmentation enabled
+    segmenter = _SpecRecordingSegmenter()
+    monkeypatch.setattr(deps, "_segmenter", segmenter)
+    file_id = await _analyzed(app_client, _CHECK_CSV)
+
+    # When the browser checks a draft that breaks one rule
+    response = await _check(app_client, file_id, extra)
+
+    # Then the draft is rejected before the segmenter runs
+    assert response.status_code == 422, response.text
+    assert segmenter.calls == []
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_check_segments_three_samples_with_the_preferred_value_first_and_saves_nothing(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given an analyzed upload with five distinct stage values
+    segmenter = _SpecRecordingSegmenter()
+    monkeypatch.setattr(deps, "_segmenter", segmenter)
+    file_id = await _analyzed(app_client, _CHECK_CSV)
+    stored_before = _stored_versions(file_id)
+
+    # When the browser checks the draft twice, preferring a later value
+    first = await _check(app_client, file_id, {"preferred_value": "iv"})
+    second = await _check(app_client, file_id, {"preferred_value": "iv"})
+
+    # Then each response has the preferred value, then the next values in row order, and a missing part is null
+    assert first.status_code == 200, first.text
+    assert first.json() == {
+        "samples": [
+            {"source_value": "iv", "parts": {"A": "iv", "B": None}},
+            {"source_value": "IIIA (AJCC 8)", "parts": {"A": "IIIA", "B": "AJCC 8"}},
+            {"source_value": "IV (AJCC 7)", "parts": {"A": "IV", "B": "AJCC 7"}},
+        ],
+    }
+    assert second.json() == first.json()
+    assert [values for _, values in segmenter.calls] == [("iv", "IIIA (AJCC 8)", "IV (AJCC 7)")] * 2
+
+    # And the check saved nothing
+    assert _stored_versions(file_id) == stored_before
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_check_without_a_preferred_value_uses_the_first_values_in_row_order(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given an analyzed upload with segmentation enabled
+    segmenter = _SpecRecordingSegmenter()
+    monkeypatch.setattr(deps, "_segmenter", segmenter)
+    file_id = await _analyzed(app_client, _CHECK_CSV)
+
+    # When the browser checks with a preferred value the column does not have
+    response = await _check(app_client, file_id, {"preferred_value": "not in the column"})
+
+    # Then the samples are the first three distinct present values in row order
+    assert response.status_code == 200, response.text
+    assert [sample["source_value"] for sample in response.json()["samples"]] == [
+        "IIIA (AJCC 8)", "IV (AJCC 7)", "iv",
+    ]
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_check_passes_the_curators_examples_to_the_segmenter(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given an analyzed upload with segmentation enabled
+    segmenter = _SpecRecordingSegmenter()
+    monkeypatch.setattr(deps, "_segmenter", segmenter)
+    file_id = await _analyzed(app_client, _CHECK_CSV)
+
+    # When the browser checks with a correction for one sample value
+    response = await _check(
+        app_client, file_id, {"examples": [{"source_value": "iv", "parts": {"A": "IV", "B": "AJCC 8"}}]},
+    )
+
+    # Then the segmenter receives the example, and the sample follows it
+    assert response.status_code == 200, response.text
+    [(spec, _)] = segmenter.calls
+    assert [(example.source_value, dict(example.parts)) for example in spec.examples] == [
+        ("iv", {SegmentLetter.A: "IV", SegmentLetter.B: "AJCC 8"}),
+    ]
+    assert response.json()["samples"][2] == {"source_value": "iv", "parts": {"A": "IV", "B": "AJCC 8"}}
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_check_reports_a_segmenter_failure_as_503_with_a_safe_message(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given a segmenter that fails
+    monkeypatch.setattr(deps, "_segmenter", _SpecRecordingSegmenter(fail=True))
+    file_id = await _analyzed(app_client, _CHECK_CSV)
+    stored_before = _stored_versions(file_id)
+
+    # When the browser checks a draft
+    response = await _check(app_client, file_id)
+
+    # Then the response is a generic 503 that does not leak the provider text, and nothing is saved
+    assert (response.status_code, response.json()["detail"]) == (503, GENERIC_API_ERROR_DETAIL)
+    assert "secret" not in response.text
+    assert _stored_versions(file_id) == stored_before

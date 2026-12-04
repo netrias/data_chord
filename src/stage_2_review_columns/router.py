@@ -6,6 +6,7 @@ Coordinates CDE discovery API calls and browser state for Stage 2.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path as _Path
 from typing import Annotated
 
@@ -18,21 +19,31 @@ from src.api.schemas import DatasetWorkflowIdField
 from src.domain.cde import CDEInfo
 from src.domain.data_model_version_reference import DataModelVersionReference
 from src.domain.reference_data import ReferenceDataError, ReferenceModelNotFoundError
-from src.domain.segmentation import InvalidSegmentationError
+from src.domain.segmentation import InvalidSegmentationError, SegmentationError
 from src.persistence.workflow_state_store import WorkflowStateUnreadableError, load_workflow_state
 from src.settings import is_segmentation_enabled
 from src.shared.jinja import templates_for_stage
 from src.shared.model_recovery import model_recovery_path, retired_model_response
 
-from .schemas import ColumnDetailResponse, SaveMappingChoicesRequest, SaveMappingChoicesResponse
+from .schemas import (
+    ColumnDetailResponse,
+    SaveMappingChoicesRequest,
+    SaveMappingChoicesResponse,
+    SegmentationCheckRequest,
+    SegmentationCheckResponse,
+)
 from .use_cases import (
     ColumnDetailNotFound,
     MappingWorkflowStateConflictError,
     MappingWorkflowStateNotFoundError,
     SegmentationDisabledError,
+    check_segmentation,
     compute_column_detail,
     save_confirmed_mapping_choices,
 )
+
+_logger = logging.getLogger(__name__)
+_SEGMENTATION_DISABLED_DETAIL = "Column segmentation is not enabled."
 
 MODULE_DIR = _Path(__file__).parent
 TEMPLATE_DIR = MODULE_DIR / "templates"
@@ -83,6 +94,7 @@ async def render_stage_two(
             else external_version_number
         ),
         "cde_catalog": [_cde_catalog_item(cde) for cde in cde_catalog],
+        "segmentation_enabled": is_segmentation_enabled(),
     }
     return _templates.TemplateResponse(request, "stage_2_mappings.html", context)
 
@@ -156,6 +168,57 @@ async def get_column_detail(
 
 
 @stage_two_router.post(
+    "/stage-2/segmentation/check",
+    response_model=SegmentationCheckResponse,
+    name="stage_two_check_segmentation",
+)
+async def check_draft_segmentation(
+    request: Request, payload: SegmentationCheckRequest,
+) -> SegmentationCheckResponse | Response:
+    """Segment up to three sample values with a draft segmentation; nothing is saved."""
+    try:
+        return await check_segmentation(
+            dependencies.get_upload_storage(),
+            dependencies.get_workflow_storage(),
+            dependencies.get_user_context(),
+            payload,
+            dependencies.get_reference_data_repository(),
+            dependencies.get_segmenter(),
+            is_segmentation_enabled(),
+        )
+    except SegmentationDisabledError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=_SEGMENTATION_DISABLED_DETAIL,
+        ) from exc
+    except InvalidSegmentationError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=exc.detail) from exc
+    except SegmentationError as exc:
+        _logger.warning("Segmentation check failed", extra={"file_id": payload.file_id}, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Column segmentation is currently unavailable. Please try again later.",
+        ) from exc
+    except ReferenceModelNotFoundError:
+        return retired_model_response(model_recovery_path(request, payload.file_id))
+    except ReferenceDataError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Reference data is currently unavailable. Please try again later.",
+        ) from exc
+    except MappingWorkflowStateNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Workflow state not found. Please rerun analysis.",
+        ) from exc
+    except MappingWorkflowStateConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Workflow state changed. Please refresh and try again.",
+        ) from exc
+
+
+@stage_two_router.post(
     "/stage-2/choices",
     response_model=SaveMappingChoicesResponse,
     name="stage_two_save_mapping_choices",
@@ -177,7 +240,7 @@ async def save_mapping_choices(
         # off, segmentations are not a valid part of this request.
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Column segmentation is not enabled.",
+            detail=_SEGMENTATION_DISABLED_DETAIL,
         ) from exc
     except InvalidSegmentationError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=exc.detail) from exc

@@ -9,11 +9,15 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.api.schemas import DatasetWorkflowIdField
+from src.api.schemas import (
+    DatasetWorkflowIdField,
+    SegmentationExamplePayload,
+    SegmentationPayload,
+    SegmentPartPayload,
+)
 from src.domain.column_profile import ColumnProfilePayload
-from src.domain.column_renames import clean_output_name
 from src.domain.columns import ColumnKey, column_key_from_string
-from src.domain.segmentation import SegmentationExample, SegmentationSpec, SegmentLetter, SegmentPart
+from src.domain.segmentation import SegmentationSpec, SegmentLetter
 
 
 class ColumnDetailResponse(BaseModel):
@@ -32,38 +36,36 @@ class ColumnDetailResponse(BaseModel):
     selected_pvs: list[str] | None = None
 
 
-class SegmentPartRequest(BaseModel):
+class SegmentationCheckRequest(BaseModel):
+    """Try a draft segmentation on a few of the column's values. Nothing is saved.
+
+    The parts and examples have the same shape as a saved segmentation, so the
+    check and harmonization send the segmenter the same spec.
+    """
+
     model_config = ConfigDict(extra="forbid")
 
-    letter: SegmentLetter
-    cde_key: str = Field(min_length=1)
-    output_name: str
+    file_id: DatasetWorkflowIdField
+    source_column_key: str = Field(min_length=1)
+    parts: list[SegmentPartPayload]
+    examples: list[SegmentationExamplePayload] = Field(default_factory=list)
+    preferred_value: str | None = None
+
+    def to_domain(self) -> SegmentationSpec:
+        """Raises ``InvalidSegmentationError`` when the draft breaks a segmentation rule."""
+        draft = SegmentationPayload(parts=self.parts, examples=self.examples)
+        return draft.to_domain(column_key_from_string(self.source_column_key))
 
 
-class SegmentationExampleRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class SegmentationCheckSample(BaseModel):
+    """One sample value and its parts. A part the segmenter did not find is null."""
 
     source_value: str
-    parts: dict[SegmentLetter, str] = Field(default_factory=dict)
+    parts: dict[SegmentLetter, str | None]
 
 
-class SegmentationRequest(BaseModel):
-    """One source column split into derived columns. The key of the request map is the source column key."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    parts: list[SegmentPartRequest]
-    examples: list[SegmentationExampleRequest] = Field(default_factory=list)
-
-    def to_domain(self, source_key: ColumnKey) -> SegmentationSpec:
-        """Raises ``InvalidSegmentationError`` when the request breaks a segmentation rule."""
-        return SegmentationSpec(
-            source_key=source_key,
-            parts=tuple(
-                SegmentPart(part.letter, part.cde_key, clean_output_name(part.output_name)) for part in self.parts
-            ),
-            examples=tuple(SegmentationExample(example.source_value, example.parts) for example in self.examples),
-        )
+class SegmentationCheckResponse(BaseModel):
+    samples: list[SegmentationCheckSample]
 
 
 class SaveMappingChoicesRequest(BaseModel):
@@ -73,7 +75,7 @@ class SaveMappingChoicesRequest(BaseModel):
     plan_version: str | None = None
     manual_overrides: dict[str, str | None] = Field(default_factory=dict)
     column_renames: dict[str, str] = Field(default_factory=dict)
-    segmentations: dict[str, SegmentationRequest] = Field(default_factory=dict)
+    segmentations: dict[str, SegmentationPayload] = Field(default_factory=dict)
 
     def segmentation_specs(self) -> dict[ColumnKey, SegmentationSpec]:
         return {
