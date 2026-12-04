@@ -180,12 +180,15 @@ def _row_context_dataset(
     storage: WorkflowStorage, user: UserContext, loaded_state: LoadedWorkflowState, upload: Path,
 ) -> TabularDataset:
     """Show the reviewed columns; a segmented source column appears just before its derived columns."""
-    original = read_tabular(upload, sheet_name=loaded_state.state.selected_sheet)
     try:
         reviewed = read_review_dataset(storage, user, loaded_state.state, upload)
     except SegmentedDatasetUnavailableError as exc:
         raise HarmonizationNotReadyError(SEGMENTED_DATASET_RECOVERY_DETAIL) from exc
-    return review_context_dataset(original, reviewed)
+    choices = loaded_state.state.mapping_choices
+    if choices is None or not choices.segmentations:
+        return reviewed
+    original = read_tabular(upload, sheet_name=loaded_state.state.selected_sheet)
+    return review_context_dataset(original, reviewed, choices.segmentations)
 
 
 def save_review_overrides(

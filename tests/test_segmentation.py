@@ -241,7 +241,7 @@ def test_row_context_shows_the_source_value_before_its_parts() -> None:
     )
 
     # When the row context dataset is built
-    context = review_context_dataset(original, segmented)
+    context = review_context_dataset(original, segmented, {_SOURCE: _spec()})
 
     # Then the source column precedes its derived columns
     assert [(column.key, column.header) for column in context.columns] == [

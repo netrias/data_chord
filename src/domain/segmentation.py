@@ -251,20 +251,26 @@ def build_segmented_dataset(
     )
 
 
-def review_context_dataset(original: TabularDataset, segmented: TabularDataset) -> TabularDataset:
+def review_context_dataset(
+    original: TabularDataset,
+    segmented: TabularDataset,
+    segmentations: Mapping[ColumnKey, SegmentationSpec],
+) -> TabularDataset:
     """Show each segmented source column just before its derived columns.
 
     The curator then sees the source value next to the parts made from it.
     """
-    original_by_key = {column_key_from_string(column.key): column for column in original.columns}
+    segmented_by_key = {column.key: column for column in segmented.columns}
     picks: list[_ContextColumn] = []
-    shown_sources: set[ColumnKey] = set()
-    for column in segmented.columns:
-        derived = derived_column_from_key(column_key_from_string(column.key))
-        if derived is not None and derived.source_key not in shown_sources:
-            shown_sources.add(derived.source_key)
-            picks.append(_ContextColumn(original, original_by_key[derived.source_key]))
-        picks.append(_ContextColumn(segmented, column))
+    for column in original.columns:
+        spec = segmentations.get(column_key_from_string(column.key))
+        if spec is None:
+            picks.append(_ContextColumn(segmented, segmented_by_key[column.key]))
+            continue
+        picks.append(_ContextColumn(original, column))
+        picks.extend(
+            _ContextColumn(segmented, segmented_by_key[str(spec.derived_column(part).key)]) for part in spec.parts
+        )
     columns = [
         TabularColumn(key=pick.column.key, index=index, header=pick.column.header) for index, pick in enumerate(picks)
     ]
@@ -286,31 +292,30 @@ class _ContextColumn:
 
 @dataclass(frozen=True)
 class _Cell:
-    """Where one output column takes its values from."""
+    """Where one output column takes its values from; ``derived`` is set for a derived column."""
 
     key: ColumnKey
     header: str
     source_position: int
-    letter: SegmentLetter | None
-    source_key: ColumnKey
+    derived: DerivedColumn | None
 
 
 def _column_plan(column: TabularColumn, spec: SegmentationSpec | None) -> list[_Cell]:
-    key = column_key_from_string(column.key)
     if spec is None:
-        return [_Cell(key, column.header, column.index, None, key)]
+        return [_Cell(column_key_from_string(column.key), column.header, column.index, None)]
     return [
-        _Cell(spec.derived_column(part).key, part.output_name, column.index, part.letter, key) for part in spec.parts
+        _Cell(spec.derived_column(part).key, part.output_name, column.index, spec.derived_column(part))
+        for part in spec.parts
     ]
 
 
 def _cell_value(cell: _Cell, row: list[str], results: Mapping[ColumnKey, SegmentationResult]) -> str:
     value = row[cell.source_position]
-    if cell.letter is None:
+    if cell.derived is None:
         return value
     if is_missing_value(value):
         return ""
-    return results[cell.source_key].parts_by_value[value].get(cell.letter, "")
+    return results[cell.derived.source_key].parts_by_value[value].get(cell.derived.letter, "")
 
 
 def _require_result_fits(dataset: TabularDataset, spec: SegmentationSpec, result: SegmentationResult | None) -> None:
