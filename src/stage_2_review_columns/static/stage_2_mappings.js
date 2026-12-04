@@ -160,9 +160,13 @@ const _persistReviewChoices = () => {
     ...state.payload,
     manual_overrides: _manualOverridesPayload(),
     column_renames: _columnRenamesPayload(),
-    segmentations: Object.fromEntries(state.segmentations),
-    segmentation_values: Object.fromEntries(state.segmentationValues),
   };
+  if (segmentationEnabled) {
+    state.payload.segmentation_draft = {
+      segmentations: Object.fromEntries(state.segmentations),
+      preferred_values: Object.fromEntries(state.segmentationValues),
+    };
+  }
   _savePayloadToStorage(state.payload);
 };
 
@@ -1597,6 +1601,9 @@ const _init = async () => {
       const current = await _fetchPayload(fileId);
       if (payload?.file_id !== fileId || !current || payload.plan_version !== current.plan_version) {
         payload = current;
+      } else {
+        // The server owns confirmed segmentations. Only the separate draft can override them.
+        payload = { ...payload, segmentations: current.segmentations };
       }
     } catch (err) {
       payload = null;
@@ -1622,9 +1629,11 @@ const _init = async () => {
   state.renameTargets = new Map(
     Object.entries(payload.column_renames ?? {}).filter(([, value]) => typeof value === 'string')
   );
-  // With the flag off, leave saved segmentations on the server.
-  state.segmentations = new Map(segmentationEnabled ? Object.entries(payload.segmentations ?? {}) : []);
-  state.segmentationValues = new Map(segmentationEnabled ? Object.entries(payload.segmentation_values ?? {}) : []);
+  if (segmentationEnabled) {
+    const draft = payload.segmentation_draft;
+    state.segmentations = new Map(Object.entries(draft?.segmentations ?? payload.segmentations ?? {}));
+    state.segmentationValues = new Map(Object.entries(draft?.preferred_values ?? {}));
+  }
   _renderLockBanner();
   renderFilterTrigger();
   renderRows();

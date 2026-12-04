@@ -20,6 +20,16 @@ const csvTable = (content) => content.trim().split(/\r?\n/).map((line) => line.s
 
 test('segmentation: split a column in Stage 2, review a derived cell, and download', async ({ page }) => {
   // Given: an analyzed upload whose tumor_stage column, between record_id and site, holds a stage and a staging system.
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'stageTwoConfig', {
+      configurable: true,
+      get: () => window.__stageTwoConfig,
+      set: (value) => {
+        const disabled = sessionStorage.getItem('testSegmentationDisabled') === 'true';
+        window.__stageTwoConfig = { ...value, segmentationEnabled: value.segmentationEnabled && !disabled };
+      },
+    });
+  });
   const fileId = await uploadAndAnalyzeReal(page, fileFixture('tumor-stage.csv'));
   const sourceRow = page.locator('#mappingRows .mapping-row[data-key="col_0001"]');
   await expect(sourceRow.locator('[data-segment]')).toHaveText('Segment');
@@ -183,6 +193,24 @@ test('segmentation: split a column in Stage 2, review a derived cell, and downlo
 
   // Then: the saved plan still shows the segmentation.
   await expect(sourceRow.locator('.mapping-row-target')).toHaveText('2 new columns');
+  await expect(children).toHaveCount(2);
+
+  // When the feature is disabled, the curator edits an ordinary mapping and returns after re-enable
+  await page.evaluate(() => {
+    // Older browser caches stored an empty confirmed map after a flag-off edit.
+    const cached = JSON.parse(sessionStorage.getItem('stage2Payload'));
+    sessionStorage.setItem('stage2Payload', JSON.stringify({ ...cached, segmentations: {} }));
+    sessionStorage.setItem('testSegmentationDisabled', 'true');
+  });
+  await page.reload();
+  await expect(page.locator('#mappingRows .mapping-row')).toHaveCount(3);
+  await expect(page.locator('[data-segment]')).toHaveCount(0);
+  await page.locator('#filterSidebarTrigger').click();
+  await page.locator('.fs-rename-toggle').click();
+  await page.evaluate(() => sessionStorage.removeItem('testSegmentationDisabled'));
+  await page.reload();
+
+  // Then the saved segmentation is visible without clearing the browser's draft mappings
   await expect(children).toHaveCount(2);
 
   // When the curator removes the last saved segmentation and confirms the mappings
