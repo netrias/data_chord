@@ -1,0 +1,174 @@
+import AdmZip from 'adm-zip';
+import { test, expect } from '@playwright/test';
+
+import {
+  clickHarmonize,
+  fileFixture,
+  uploadAndAnalyzeReal,
+} from './utils.mjs';
+
+// Real jobs share the local server's harmonization slots.
+test.describe.configure({ mode: 'default' });
+
+const zipEntry = (zip, suffix) => {
+  const entry = zip.getEntries().find((item) => item.entryName.endsWith(suffix));
+  if (!entry) throw new Error(`No ${suffix} in the download`);
+  return entry.getData().toString('utf-8');
+};
+
+const csvTable = (content) => content.trim().split(/\r?\n/).map((line) => line.split(','));
+
+test('segmentation: split a column in Stage 2, review a derived cell, and download', async ({ page }) => {
+  // Given: an analyzed upload whose tumor_stage column holds a stage and a staging system.
+  const fileId = await uploadAndAnalyzeReal(page, fileFixture('tumor-stage.csv'));
+  const sourceRow = page.locator('#mappingRows .mapping-row[data-key="col_0001"]');
+  await expect(sourceRow.locator('[data-segment]')).toHaveText('Segment');
+
+  // When: the curator opens the dialog and picks a CDE for each slot.
+  await sourceRow.locator('[data-segment]').click();
+  const dialog = page.locator('.seg-dialog');
+  await expect(dialog.locator('.seg-frame-title')).toHaveText('Example');
+  const check = dialog.locator('[data-seg="check"]');
+  await expect(check).toBeDisabled();
+  await expect(check).toHaveAttribute('title', 'Pick a CDE for each slot');
+  await dialog.locator('[data-seg="toggle-slot"][data-index="0"]').click();
+  await dialog.locator('[data-seg="pick-cde"][data-cde="clinical_tumor_stage"]').click();
+  await expect(dialog.locator('.seg-cb')).toHaveCount(0);
+  await dialog.locator('[data-seg="toggle-slot"][data-index="1"]').click();
+  await dialog.locator('[data-seg="pick-cde"][data-cde="staging_system"]').hover();
+  await expect(dialog.locator('.seg-cb-pvs')).toContainText('AJCC 8th edition');
+  await dialog.locator('[data-seg="pick-cde"][data-cde="staging_system"]').click();
+  await expect(dialog.locator('.seg-cb')).toHaveCount(0);
+
+  // And: checks three values.
+  await expect(check).toHaveText('Check 3 values');
+  await check.click();
+
+  // Then: the fake segmenter splits each sample, and a missing part shows a dash.
+  const resultRows = dialog.locator('.seg-row:not(.seg-row--head)');
+  await expect(resultRows).toHaveCount(3);
+  await expect(resultRows.nth(0)).toContainText('IIIA (AJCC 8)');
+  await expect(resultRows.nth(0).locator('.seg-cell')).toHaveText(['IIIA', 'AJCC 8']);
+  await expect(resultRows.nth(2).locator('.seg-cell')).toHaveText(['IV', '—']);
+  await expect(check).toHaveText('Check again');
+
+  // When: the curator fixes one result to its permissible value and applies.
+  await dialog.locator('[data-seg="start-fix"]').click();
+  await expect(dialog.locator('.seg-hint')).toHaveText(
+    'Correct these results or add examples to guide how these values are handled.',
+  );
+  const systemCell = dialog.locator('.seg-fix-wrap[data-row="r0"][data-field="staging_system"] input');
+  await systemCell.fill('8th');
+  await dialog.locator('.seg-fix-wrap[data-row="r0"] [data-seg="pick-option"]', { hasText: 'AJCC 8th edition' }).click();
+  await expect(systemCell).toHaveValue('AJCC 8th edition');
+  await dialog.locator('[data-seg="apply"]').click();
+
+  // Then: the source row shows as segmented, with its derived columns nested under it.
+  await expect(dialog).toHaveCount(0);
+  await expect(sourceRow.locator('.mapping-row-target')).toHaveText('2 new columns');
+  await expect(sourceRow.locator('[data-segment]')).toHaveText('Edit');
+  const children = page.locator('.mapping-child-row[data-parent="col_0001"]');
+  await expect(children.locator('.mapping-child-col')).toHaveText(['Aclinical_tumor_stage', 'Bstaging_system']);
+
+  // When: the page reloads before harmonizing.
+  await page.reload();
+
+  // Then: the segmentation is still there, and Edit restores the slots and the fixed example.
+  await expect(children).toHaveCount(2);
+  await sourceRow.locator('[data-segment]').click();
+  await expect(dialog.locator('[data-seg="toggle-slot"]')).toHaveText([/clinical_tumor_stage/, /staging_system/]);
+  await expect(dialog.locator('[data-seg="remove"]')).toBeVisible();
+  await dialog.locator('[aria-label="Close"]').click();
+
+  // When: the curator harmonizes and reviews.
+  const choicesRequest = page.waitForRequest((request) => request.url().endsWith('/stage-2/choices'));
+  await clickHarmonize(page);
+  const saved = (await choicesRequest).postDataJSON();
+  expect(saved.segmentations).toEqual({
+    col_0001: {
+      parts: [
+        { letter: 'A', cde_key: 'clinical_tumor_stage', output_name: 'clinical_tumor_stage' },
+        { letter: 'B', cde_key: 'staging_system', output_name: 'staging_system' },
+      ],
+      examples: [{ source_value: 'IIIA (AJCC 8)', parts: { A: 'IIIA', B: 'AJCC 8th edition' } }],
+    },
+  });
+  await expect(page.locator('#reviewButton')).toBeEnabled({ timeout: 15_000 });
+  const rowsResponse = page.waitForResponse((response) => response.url().endsWith('/stage-4/rows') && response.ok());
+  await page.click('#reviewButton');
+  await page.waitForURL(/\/stage-4/);
+  const review = await (await rowsResponse).json();
+
+  // Then: Stage 4 reviews the derived columns.
+  expect(review.columns.map((column) => column.columnKey)).toEqual(['col_0001~a', 'col_0001~b']);
+  await page.waitForFunction(() => document.querySelector('.column-mode-grid') !== null);
+
+  // When: the reviewer overrides the unmatched staging system on a derived cell.
+  const derivedCell = page.locator('.row-cell').filter({
+    has: page.locator('.original-context-value', { hasText: 'AJCC 7' }),
+  });
+  await expect(derivedCell).toHaveCount(1);
+  const overrideSaved = page.waitForResponse(
+    (response) => response.request().method() === 'POST' && response.url().endsWith('/stage-4/overrides'),
+  );
+  await derivedCell.locator('.pv-combobox-link').click();
+  await page.locator('.pv-selection-option[data-value="AJCC 7th edition"]').click();
+  expect((await overrideSaved).ok()).toBeTruthy();
+
+  // And: continues to Stage 5 and downloads.
+  await page.click('#stageFiveButton');
+  await page.waitForURL(/\/stage-5/);
+  await expect(page.locator('.quality-certificate')).toBeVisible();
+  const download = await page.request.post('/stage-5/download', { data: { file_id: fileId } });
+  expect(download.ok()).toBeTruthy();
+  const zip = new AdmZip(Buffer.from(await download.body()));
+
+  // Then: the derived columns replace the source column, with the fix and the override.
+  expect(csvTable(zipEntry(zip, '.csv'))).toEqual([
+    ['record_id', 'clinical_tumor_stage', 'staging_system'],
+    ['R-1', 'IIIA', 'AJCC 8th edition'],
+    ['R-2', 'IV', 'AJCC 7th edition'],
+    ['R-3', 'IIIA', 'AJCC 8th edition'],
+    ['R-4', 'IV', ''],
+  ]);
+
+  // And: the mapping audit links each derived column to its source.
+  const audit = JSON.parse(zipEntry(zip, '_cde_mapping.json'));
+  const derived = audit.mappings
+    .filter((entry) => entry.source_column_key)
+    .map((entry) => [entry.column_key, entry.source_column_key, entry.cde_key, entry.mapping_source]);
+  expect(derived).toEqual([
+    ['col_0001~a', 'col_0001', 'clinical_tumor_stage', 'segmented'],
+    ['col_0001~b', 'col_0001', 'staging_system', 'segmented'],
+  ]);
+
+  // And: the manifest JSON names the derived columns by their keys.
+  const manifest = JSON.parse(zipEntry(zip, '_manifest.json'));
+  expect([...new Set(manifest.map((row) => row.column_key))].sort()).toEqual(['col_0001~a', 'col_0001~b']);
+
+  // When: Stage 2 boots again from the server, without the browser's saved copy.
+  await page.evaluate(() => window.sessionStorage.clear());
+  await page.goto(`/stage-2?file_id=${fileId}`);
+
+  // Then: the saved plan still shows the segmentation.
+  await expect(sourceRow.locator('.mapping-row-target')).toHaveText('2 new columns');
+  await expect(children).toHaveCount(2);
+});
+
+test('segmentation: the Stage 2 page has no Segment button when the flag is off', async ({ page }) => {
+  // Given: the Stage 2 page script, with the server config turned off.
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'stageTwoConfig', {
+      configurable: true,
+      get: () => window.__stageTwoConfig,
+      set: (value) => { window.__stageTwoConfig = { ...value, segmentationEnabled: false }; },
+    });
+  });
+
+  // When: an analyzed upload opens in Stage 2.
+  await uploadAndAnalyzeReal(page, fileFixture('tumor-stage.csv'));
+
+  // Then: the column rows render, and none has a Segment button.
+  await expect(page.locator('#mappingRows .mapping-row')).toHaveCount(2);
+  await expect(page.locator('[data-segment]')).toHaveCount(0);
+});

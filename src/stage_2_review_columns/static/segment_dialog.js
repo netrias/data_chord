@@ -95,6 +95,8 @@ export const openSegmentDialog = (options) => {
     valueOpen: false,
     valueQuery: '',
     activeCell: null,
+    // Results fade in once, when they arrive; later renders of the same results do not repeat it.
+    resultsArrived: false,
   };
   const pvsByCde = new Map();
   let pickTimer = null;
@@ -355,7 +357,7 @@ export const openSegmentDialog = (options) => {
   const checkHtml = () => {
     if (draft.phase === PHASE.CHECKING) {
       return `
-        <div class="seg-check">
+        <div class="seg-check is-entering">
           <div class="seg-chk-status" role="status">Checking ${_plural(checkCount, 'value')}…</div>
           <div class="seg-pline is-on" aria-hidden="true"><span class="seg-pline-fill"></span></div>
         </div>
@@ -374,7 +376,7 @@ export const openSegmentDialog = (options) => {
          <div class="seg-fix-bar"><span class="seg-hint">Correct these results or add examples to guide how these values are handled.</span><button type="button" class="seg-link-btn" data-seg="end-fix">Done</button></div>`
       : (stale ? '' : '<button type="button" class="seg-link-btn seg-fix-link" data-seg="start-fix">Fix results</button>');
     return `
-      <div class="seg-check">
+      <div class="seg-check${draft.resultsArrived ? ' is-entering' : ''}">
         <div class="seg-chk-status" role="status"></div>
         <div class="seg-pline" aria-hidden="true"></div>
         <div class="seg-stage${stale ? ' is-stale' : ''}">
@@ -412,7 +414,7 @@ export const openSegmentDialog = (options) => {
       return cellHtml(`r${rowIndex}`, cdeKey, index, shown, mine, fixing);
     }).join('');
     return `
-      <div class="seg-row is-in${corrections ? ' is-you' : ''}" role="row" style="grid-template-columns:${columns};animation-delay:${rowIndex * 120}ms">
+      <div class="seg-row${draft.resultsArrived ? ' is-in' : ''}${corrections ? ' is-you' : ''}" role="row" style="grid-template-columns:${columns};animation-delay:${rowIndex * 120}ms">
         <span class="seg-src" role="cell">${corrections ? '<span class="seg-you-dot" title="Guides the next check"></span>' : ''}<span class="seg-cut">${_esc(sample.source_value)}</span></span>
         <span class="seg-ind" aria-hidden="true">→</span>${cells}
       </div>
@@ -426,7 +428,7 @@ export const openSegmentDialog = (options) => {
       : `<span class="seg-you-dot" title="Guides the next check"></span><span class="seg-cut">${_esc(row.value)}</span>`;
     const cells = draft.checkedSlots.map((cdeKey, index) => cellHtml(`a${rowIndex}`, cdeKey, index, row.parts.get(cdeKey) ?? '', true, fixing)).join('');
     return `
-      <div class="seg-row is-in is-you" role="row" style="grid-template-columns:${columns}">
+      <div class="seg-row is-you" role="row" style="grid-template-columns:${columns}">
         <span class="seg-src" role="cell">${source}</span>
         <span class="seg-ind" aria-hidden="true">→</span>${cells}
       </div>
@@ -500,6 +502,7 @@ export const openSegmentDialog = (options) => {
       renderCdeList();
     } else if (draft.phase === PHASE.CHECKING || draft.phase === PHASE.DONE) {
       areaEl.innerHTML = checkHtml();
+      draft.resultsArrived = false;
     } else {
       areaEl.innerHTML = introHtml(draft.phase === PHASE.LEAVING);
     }
@@ -592,6 +595,7 @@ export const openSegmentDialog = (options) => {
       draft.checkedSlots = slotsAtCheck;
       foldAddedIntoResults();
       draft.phase = PHASE.DONE;
+      draft.resultsArrived = true;
     } catch {
       draft.error = CHECK_FAILED;
       draft.phase = previous === PHASE.DONE ? PHASE.DONE : PHASE.IDLE;

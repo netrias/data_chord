@@ -398,7 +398,8 @@
 .seg-pv-opt.is-current { font-weight: 700; color: var(--azure-700); background: #f5faff; }
 
 /* The check: one status line, one thin line, then result rows that fade in. */
-.seg-check { width: 100%; max-width: 1180px; margin: 0 auto; padding: 22px 32px 26px; display: flex; flex-direction: column; gap: 10px; animation: seg-fade-in 0.25s ease-out; }
+.seg-check { width: 100%; max-width: 1180px; margin: 0 auto; padding: 22px 32px 26px; display: flex; flex-direction: column; gap: 10px; }
+.seg-check.is-entering { animation: seg-fade-in 0.25s ease-out; }
 .seg-chk-status { min-height: 1.3rem; font-size: 0.9rem; font-weight: 500; color: var(--gray-600); }
 .seg-pline { height: 2px; border-radius: 2px; background: transparent; overflow: hidden; }
 .seg-pline.is-on { background: var(--gray-200); }
@@ -415,6 +416,8 @@
 .seg-row--head { min-height: 32px; border-top: none; }
 .seg-row.is-you { background: #f5faff; }
 .seg-row.is-in { animation: seg-fade-in 0.4s ease-out both; }
+/* A row's fade-in makes its own stacking context; lift the row whose list is open above the next rows. */
+.seg-row:has(.seg-fix-wrap.is-open) { position: relative; z-index: 2; }
 .seg-h { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 0.74rem; font-weight: 600; color: var(--gray-600); font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seg-h-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .seg-src { display: flex; align-items: center; gap: 8px; min-width: 0; }
