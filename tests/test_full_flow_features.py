@@ -404,7 +404,8 @@ async def test_stage5_summary_reads_pvs_from_durable_manifest(
     assert summary["non_conformant_items"] == [
         {
             "column": "col_a",
-            "source_column_index": 0,
+            "column_key": "col_0000",
+            "output_column_index": 0,
             "value": "Denied",
             "original": "alpha",
         },

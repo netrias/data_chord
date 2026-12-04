@@ -122,7 +122,7 @@ async def _persist_programmatic_workflow(
             submission.data_model_version,
             submission.mapping_manifest,
             selected_sheet=submission.document.sheet_name,
-        ).with_mapping_choices(ConfirmedMappingChoices.from_raw({}, {}))
+        ).with_mapping_choices(ConfirmedMappingChoices.from_raw({}, {}, {}))
         save_initial_workflow_state(workflow_storage, user, state)
     except BaseException:
         _discard_rejected_workflow(

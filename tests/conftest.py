@@ -149,7 +149,7 @@ def mock_netrias_client() -> Generator[MagicMock]:
     repository.load_model.return_value = reference_model
 
     def _successful_harmonization(**kwargs: object) -> HarmonizeResult:
-        source_path = Path(str(kwargs["file_path"]))
+        source_path = Path(str(kwargs["source_path"]))
         output_path = Path(str(kwargs["output_path"]))
         output_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source_path, output_path)

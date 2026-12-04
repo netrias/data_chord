@@ -343,6 +343,8 @@ async def test_harmonization_api_uses_shared_job_and_serves_client_artifacts(
     assert loaded_state.state.data_model_version.external_version_number == "11.0.4"
     assert loaded_state.state.selected_sheet == sheet_name
     assert loaded_state.state.mapping_choices is not None
+    # The programmatic API cannot create segmentations.
+    assert dict(loaded_state.state.mapping_choices.segmentations) == {}
     assert (
         loaded_state.state.mapping_manifest.records[column_key_from_string("col_0000")].cde_key == "primary_diagnosis"
     )

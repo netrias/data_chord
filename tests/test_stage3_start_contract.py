@@ -185,18 +185,18 @@ async def test_worker_with_superseded_plan_cannot_publish_scratch_results(
         def run(  # type: ignore[no-untyped-def]
             self,
             *,
-            file_path,
+            dataset,
+            source_path,
             data_model_version,
             prepared_manifest,
             column_pv_sets,
             output_path,
-            sheet_name,
             use_cache,
         ):
             provider_started.set()
             if not release_provider.wait(timeout=3):
                 raise TimeoutError("test provider was not released")
-            shutil.copy2(file_path, output_path)
+            shutil.copy2(source_path, output_path)
             manifest_path = tmp_path / "superseded.manifest.parquet"
             create_test_manifest_parquet(manifest_path, [])
             return HarmonizeResult(
@@ -277,12 +277,12 @@ async def test_superseded_worker_preserves_prior_review_artifacts(
         def run(  # type: ignore[no-untyped-def]
             self,
             *,
-            file_path,
+            dataset,
+            source_path,
             data_model_version,
             prepared_manifest,
             column_pv_sets,
             output_path,
-            sheet_name,
             use_cache,
         ):
             self.run_count += 1
@@ -291,7 +291,7 @@ async def test_superseded_worker_preserves_prior_review_artifacts(
                 provider_started.set()
                 if not release_provider.wait(timeout=3):
                     raise TimeoutError("test provider was not released")
-            shutil.copy2(file_path, output_path)
+            shutil.copy2(source_path, output_path)
             manifest_path = tmp_path / f"preserved-artifacts-{self.run_count}.parquet"
             create_test_manifest_parquet(
                 manifest_path,

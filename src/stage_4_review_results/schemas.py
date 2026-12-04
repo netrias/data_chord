@@ -131,7 +131,8 @@ class ColumnReviewData(BaseModel):
     columnLabel: str
     targetCdeKey: str | None = None
     targetCdeLabel: str | None = None
-    sourceColumnIndex: int
+    # Position in the harmonized output, not in the upload; used for ordering.
+    outputColumnIndex: int
     termCount: int
     termsWithChanges: int
     transformations: list[Transformation]

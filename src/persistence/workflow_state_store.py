@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from src.domain.workflow_state import ConfirmedMappingChoices, WorkflowState, WorkflowStateSchemaError
 from src.storage import (
@@ -102,12 +102,18 @@ def save_confirmed_mapping_choices_to_state(
     file_id: str,
     choices: ConfirmedMappingChoices,
     expected_plan_version: str | None = None,
+    *,
+    preserve_segmentations: bool = False,
 ) -> LoadedWorkflowState:
+    """Save the choices against one revision, retaining omitted segmentations when requested."""
     loaded = load_workflow_state(storage, user, file_id)
     if loaded is None:
         raise WorkflowStateNotFoundError(file_id)
     if expected_plan_version is not None and expected_plan_version != loaded.version.value:
         raise WorkflowStateConflictError(file_id)
+    previous = loaded.state.mapping_choices
+    if preserve_segmentations and previous is not None:
+        choices = replace(choices, segmentations=previous.segmentations)
     return save_workflow_state(
         storage,
         user,

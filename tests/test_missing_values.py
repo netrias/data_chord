@@ -92,7 +92,8 @@ def test_missing_cells_survive_file_workflow_without_term_results(
 
     # When: the real file service reads, harmonizes, writes, and persists results.
     result = FileHarmonizationService(provider, cache=cache).run(
-        file_path=source,
+        dataset=read_tabular(source),
+        source_path=source,
         data_model_version=DataModelVersionReference("gc", "11.0.4"),
         prepared_manifest=mapping,
         column_pv_sets=ColumnPvSets({column_key_for_index(1): frozenset({"Diabetes", "Breast Cancer"})}),

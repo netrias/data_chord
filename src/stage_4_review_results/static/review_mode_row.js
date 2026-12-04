@@ -44,7 +44,7 @@ const _reconstructRowsFromColumns = (columns, filterOptions = {}) => {
           columnLabel: col.columnLabel,
           targetCdeKey: col.targetCdeKey,
           targetCdeLabel: col.targetCdeLabel,
-          sourceColumnIndex: col.sourceColumnIndex,
+          outputColumnIndex: col.outputColumnIndex,
         });
       }
     }
@@ -56,7 +56,7 @@ const _reconstructRowsFromColumns = (columns, filterOptions = {}) => {
     .map((row) => ({
       ...row,
       changedCells: row.changedCells.sort(
-        (a, b) => (a.sourceColumnIndex ?? 0) - (b.sourceColumnIndex ?? 0)
+        (a, b) => (a.outputColumnIndex ?? 0) - (b.outputColumnIndex ?? 0)
       ),
     }));
 };

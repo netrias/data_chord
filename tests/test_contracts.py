@@ -376,7 +376,7 @@ class TestRowsContract:
         for column in columns:
             assert "columnKey" in column
             assert "columnLabel" in column
-            assert "sourceColumnIndex" in column
+            assert "outputColumnIndex" in column
             assert "termCount" in column
             assert "termsWithChanges" in column
             assert "transformations" in column
@@ -723,7 +723,7 @@ class TestSummaryContract:
             {
                 "column": "later",
                 "column_key": "col_0000",
-                "source_column_index": 0,
+                "output_column_index": 0,
                 "distinct_terms": 2,
                 "changed_distinct_values": 1,
                 "total_rows": 3,
@@ -738,7 +738,7 @@ class TestSummaryContract:
             {
                 "column": "first",
                 "column_key": "col_0001",
-                "source_column_index": 1,
+                "output_column_index": 1,
                 "distinct_terms": 2,
                 "changed_distinct_values": 0,
                 "total_rows": 3,

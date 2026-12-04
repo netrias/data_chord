@@ -27,7 +27,7 @@ def _finalized_value_outcome(
     final_value = row.baseline_value
     return FinalizedValueOutcome(
         column_key=row.column_key,
-        source_column_index=row.column_id,
+        output_column_index=row.column_id,
         column_label=row.column_name,
         original_value=row.to_harmonize,
         final_value=final_value,
@@ -56,7 +56,7 @@ def _create_breakdown_schema(
         column_name=outcome.column_label,
         label=outcome.column_label or "Unknown",
         column_key=str(outcome.column_key),
-        source_column_index=outcome.source_column_index,
+        output_column_index=outcome.output_column_index,
         review_status=outcome.review_status,
         total_rows=total_rows,
         changed_rows=outcome.changed_rows,

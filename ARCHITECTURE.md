@@ -98,7 +98,11 @@ memory. Polling therefore survives a worker or deployment restart.
 A worker heartbeats its lease and may publish only while it still owns that
 lease. The job is marked successful only after the harmonized output, base
 Parquet manifest, permissible-value data, and CDE mapping audit are durable.
-Provider failures become a durable failed job with a safe public message.
+When the plan segments columns, Stage 3 first builds the segmented dataset
+through the segmenter port and publishes it with these results; it is the
+dataset that Stage 3 harmonizes and Stages 4 and 5 review.
+Provider and segmenter failures become a durable failed job with a safe public
+message.
 Retrying an interrupted or failed job does not require reconstructing its input
 from browser state.
 
@@ -140,9 +144,10 @@ document.
 | Record | Purpose | Update rule |
 | --- | --- | --- |
 | Workflow metadata | Workflow ID, owner, creation time, storage schema | Create once |
-| `WorkflowState` | Model version, discovered mapping manifest, confirmed choices, schema version | Optimistic compare-and-swap |
+| `WorkflowState` | Model version, discovered mapping manifest, confirmed choices and segmentations, schema version | Optimistic compare-and-swap |
 | `HarmonizationJobState` | Plan identity, run status, worker lease, result or safe failure | Optimistic compare-and-swap |
 | Original upload | Source evidence | Create once |
+| Segmented dataset | The upload with each segmented source column replaced by its derived columns; read by Stages 4 and 5 ([ADR 010](adr/ADR_010_segmented_columns.md)) | Safe replacement by the active job |
 | Harmonized output | Netrias output used for review/export | Safe replacement by the active job |
 | Base Parquet manifest | Stage 3 transformation evidence | Safe replacement by the active job |
 | PV manifest | Permissible values recovered after cache loss | Replaced for the selected model version |

@@ -220,7 +220,8 @@ class HarmonizationJobService:
             )
         except asyncio.CancelledError:
             raise
-        except Exception:  # pragma: no cover - defensive job boundary
+        except Exception:
+            # Segmenter failures and unexpected errors fail the job with the generic safe message.
             logger.exception(
                 "Background harmonization failed",
                 extra={"file_id": request.file_id, "job_id": accepted_job.polling_job_id},

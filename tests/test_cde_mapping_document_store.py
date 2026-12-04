@@ -19,25 +19,26 @@ from src.storage import LocalWorkflowStorage, UserContext, WorkflowFile
 _FILE_ID = dataset_workflow_id_from_string("a" * 32)
 
 
+_VALID_AI_ENTRY: dict[str, object] = {
+    "column_key": "col_0000",
+    "source_column_name": "source",
+    "output_column_name": "output",
+    "cde_key": "cde-key",
+    "cde_id": 1,
+    "cde_description": "CDE",
+    "cde_type": "pv",
+    "mapping_source": "ai",
+    "maps_values": True,
+}
+
+
 def _valid_mapping_document() -> dict[str, object]:
     return {
         "file_id": str(_FILE_ID),
         "generated_at": "2026-08-24T12:00:00+00:00",
         "data_model_key": "data-model",
         "external_version_number": "1.0",
-        "mappings": [
-            {
-                "column_key": "col_0000",
-                "source_column_name": "source",
-                "output_column_name": "output",
-                "cde_key": "cde-key",
-                "cde_id": 1,
-                "cde_description": "CDE",
-                "cde_type": "pv",
-                "mapping_source": "ai",
-                "maps_values": True,
-            },
-        ],
+        "mappings": [dict(_VALID_AI_ENTRY)],
     }
 
 
@@ -171,6 +172,63 @@ def test_mapping_document_rejects_any_invalid_entry(invalid_entry: object) -> No
     mappings.append(invalid_entry)
 
     # When/Then: the valid entry is not returned as a partial document.
+    with pytest.raises(CdeMappingUnreadableError, match="CDE mapping document"):
+        CdeMappingDocumentStore.from_store(payload)
+
+
+_SEGMENTED_SOURCE: dict[str, object] = {
+    "column_key": "col_0001",
+    "source_column_name": "stage",
+    "mapping_source": "segmented",
+    "maps_values": False,
+}
+_DERIVED: dict[str, object] = {
+    "column_key": "col_0001~a",
+    "source_column_name": "stage",
+    "output_column_name": "Stage",
+    "cde_key": "tumor_stage",
+    "mapping_source": "segmented",
+    "maps_values": True,
+    "source_column_key": "col_0001",
+    "segmentation_examples": [{"source_value": "IIIA (AJCC 8)", "value": "IIIA"}],
+}
+
+
+def test_mapping_document_accepts_a_segmented_source_and_its_derived_entry() -> None:
+    # Given: a document with a dropped source entry and one derived entry from it.
+    payload = _valid_mapping_document()
+    payload["mappings"] = [_SEGMENTED_SOURCE, _DERIVED]
+
+    # When: the document crosses the storage schema boundary.
+    document = CdeMappingDocumentStore.from_store(payload)
+
+    # Then: both entries are kept as written.
+    assert document.to_store()["mappings"] == [_SEGMENTED_SOURCE, _DERIVED]
+
+
+@pytest.mark.parametrize(
+    "invalid_entry",
+    [
+        pytest.param({**_DERIVED, "output_column_name": None}, id="derived-without-output-name"),
+        pytest.param({**_DERIVED, "column_key": "col_0002~a"}, id="derived-from-another-source"),
+        pytest.param({**_DERIVED, "column_key": "col_0001"}, id="derived-with-a-source-key"),
+        pytest.param({**_SEGMENTED_SOURCE, "output_column_name": "stage"}, id="dropped-source-with-output-name"),
+        pytest.param({**_SEGMENTED_SOURCE, "cde_key": "tumor_stage"}, id="dropped-source-with-cde"),
+        pytest.param({**_SEGMENTED_SOURCE, "segmentation_examples": []}, id="dropped-source-with-examples"),
+        pytest.param(
+            {k: v for k, v in _VALID_AI_ENTRY.items() if k != "output_column_name"}, id="ai-without-output-name",
+        ),
+        pytest.param({**_VALID_AI_ENTRY, "source_column_key": "col_0001"}, id="ai-with-source-column-key"),
+        pytest.param({**_VALID_AI_ENTRY, "segmentation_examples": []}, id="ai-with-examples"),
+    ],
+)
+def test_mapping_document_rejects_fields_from_another_entry_kind(invalid_entry: dict[str, object]) -> None:
+    # Given: an entry that mixes fields from a different entry kind.
+    payload = _valid_mapping_document()
+    payload["mappings"] = [invalid_entry]
+
+    # When the stored document is loaded
+    # Then the mixed entry makes the document unreadable
     with pytest.raises(CdeMappingUnreadableError, match="CDE mapping document"):
         CdeMappingDocumentStore.from_store(payload)
 

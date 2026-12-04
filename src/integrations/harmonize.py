@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Protocol
 from uuid import uuid4
 
-from netrias_client import TabularColumn, read_tabular
+from netrias_client import TabularColumn, TabularDataset
 
 from src.domain.columns import ColumnKey, column_key_from_string
 from src.domain.data_model_version_reference import DataModelVersionReference
@@ -41,15 +41,22 @@ class HarmonizeResult:
 
 
 class HarmonizeService(Protocol):
+    """Harmonize ``dataset`` and write the output beside ``source_path``.
+
+    ``source_path`` is a tabular file whose selected sheet holds exactly
+    ``dataset``. The output keeps that file's format and other content.
+    Columns are matched to the manifest by ``dataset`` column keys.
+    """
+
     def run(
         self,
         *,
-        file_path: Path,
+        dataset: TabularDataset,
+        source_path: Path,
         data_model_version: DataModelVersionReference,
         prepared_manifest: ColumnMappingManifest,
         column_pv_sets: ColumnPvSets,
         output_path: Path | None = None,
-        sheet_name: str | None = None,
         use_cache: bool = True,
     ) -> HarmonizeResult: ...
 
@@ -86,7 +93,9 @@ class InvalidTermHarmonizationResponseError(RuntimeError):
 @dataclass(frozen=True)
 class _TermWork:
     column_key: ColumnKey
-    column_id: int
+    # Position in the harmonized dataset, which is also its output position.
+    # For a derived column this is not a source upload position.
+    output_position: int
     column_name: str
     cde_key: str
     input_term: str
@@ -121,27 +130,26 @@ class FileHarmonizationService:
     def run(
         self,
         *,
-        file_path: Path,
+        dataset: TabularDataset,
+        source_path: Path,
         data_model_version: DataModelVersionReference,
         prepared_manifest: ColumnMappingManifest,
         column_pv_sets: ColumnPvSets,
         output_path: Path | None = None,
-        sheet_name: str | None = None,
         use_cache: bool = True,
     ) -> HarmonizeResult:
         job_id = uuid4().hex
-        requested_output = output_path or file_path.with_name(
-            f"{file_path.stem}.harmonized{file_path.suffix}"
+        requested_output = output_path or source_path.with_name(
+            f"{source_path.stem}.harmonized{source_path.suffix}"
         )
         manifest_path = requested_output.with_name(f"{requested_output.stem}.manifest.parquet")
         try:
-            dataset = read_tabular(file_path, sheet_name)
             work = _build_work(dataset.columns, dataset.rows, prepared_manifest, column_pv_sets)
             outcomes = self._run_terms(work, data_model_version, use_cache=use_cache)
             output_rows = _apply_outcomes(dataset.rows, outcomes)
             manifest_rows = [_manifest_row(job_id, outcome) for outcome in outcomes]
             requested_output.parent.mkdir(parents=True, exist_ok=True)
-            write_tabular_changes(requested_output, file_path, dataset, replace(dataset, rows=output_rows))
+            write_tabular_changes(requested_output, source_path, dataset, replace(dataset, rows=output_rows))
             if not write_manifest_parquet(manifest_path, manifest_rows):
                 raise RuntimeError("Could not write harmonization manifest")
         except Exception as exc:
@@ -306,7 +314,7 @@ def _build_work(
             work.append(
                 _TermWork(
                     column_key=column_key,
-                    column_id=column.index,
+                    output_position=column.index,
                     column_name=column.header,
                     cde_key=record.cde_key,
                     input_term=term,
@@ -367,7 +375,7 @@ def _cache_entry_matches_work(
 
 
 def _outcome_order(outcome: _TermOutcome) -> tuple[int, int]:
-    return outcome.work.column_id, outcome.work.row_indices[0]
+    return outcome.work.output_position, outcome.work.row_indices[0]
 
 
 def _apply_outcomes(rows: list[list[str]], outcomes: list[_TermOutcome]) -> list[list[str]]:
@@ -376,7 +384,7 @@ def _apply_outcomes(rows: list[list[str]], outcomes: list[_TermOutcome]) -> list
         if outcome.matched_value is None:
             continue
         for row_index in outcome.work.row_indices:
-            output[row_index][outcome.work.column_id] = outcome.matched_value
+            output[row_index][outcome.work.output_position] = outcome.matched_value
     return output
 
 
@@ -385,7 +393,7 @@ def _manifest_row(job_id: str, outcome: _TermOutcome) -> ManifestRow:
     return ManifestRow(
         job_id=job_id,
         column_key=outcome.work.column_key,
-        column_id=outcome.work.column_id,
+        column_id=outcome.work.output_position,
         column_name=outcome.work.column_name,
         to_harmonize=outcome.work.input_term,
         top_harmonization=matched,

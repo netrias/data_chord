@@ -17,6 +17,7 @@ from src.cde_recommend.result_cache import DynamoRecommendationCache, EmptyRecom
 from src.domain.cde_recommendation import CdeRecommender
 from src.domain.harmonization_cache import EmptyHarmonizationCache, HarmonizationCache
 from src.domain.reference_data import ReferenceDataError, ReferenceDataRepository
+from src.domain.segmentation import Segmenter
 from src.integrations.agentic_harmonize import AgenticHarmonizeConfig, AgenticTermHarmonizer
 from src.integrations.bedrock_cde_ranker import (
     BedrockCandidateRanker,
@@ -31,6 +32,7 @@ from src.integrations.dynamodb_harmonization_cache import (
     DynamoResource as HarmonizationDynamoResource,
 )
 from src.integrations.dynamodb_reference_data import DynamoDbReferenceDataRepository, DynamoResource
+from src.integrations.fake_segmenter import FakeSegmenter
 from src.integrations.harmonize import FileHarmonizationService, HarmonizeService, TermHarmonizationProvider
 from src.integrations.sqlite_reference_data import SqliteReferenceDataRepository
 from src.integrations.value_overlap_cde_recommendation import ValueOverlapCdeRecommender
@@ -95,6 +97,7 @@ _harmonize_service: HarmonizeService | None = None
 
 
 _harmonization_job_service: HarmonizationJobService | None = None
+_segmenter: Segmenter | None = None
 _cde_recommender: CdeRecommender | None = None
 _local_term_harmonizer: LocalTermHarmonizer | None = None
 
@@ -260,6 +263,14 @@ def get_harmonize_service() -> HarmonizeService:
     return _harmonize_service
 
 
+def get_segmenter() -> Segmenter:
+    """Settings allow segmentation only where the deterministic fake is acceptable."""
+    global _segmenter  # noqa: PLW0603 - intentional singleton
+    if _segmenter is None:
+        _segmenter = FakeSegmenter()
+    return _segmenter
+
+
 def get_harmonization_job_service() -> HarmonizationJobService:
     global _harmonization_job_service  # noqa: PLW0603 - intentional singleton
     if _harmonization_job_service is None:
@@ -268,6 +279,7 @@ def get_harmonization_job_service() -> HarmonizationJobService:
             workflow_storage=get_workflow_storage(),
             reference_data_repository=get_reference_data_repository(),
             harmonizer=get_harmonize_service(),
+            segmenter=get_segmenter(),
         )
         _harmonization_job_service = HarmonizationJobService(
             upload_storage=get_upload_storage(),
@@ -305,8 +317,9 @@ def cleanup_services() -> None:
     global _cde_recommender, _harmonization_cache, _harmonize_service  # noqa: PLW0603
     global _local_term_harmonizer  # noqa: PLW0603
     global _reference_data_repository, _workflow_cleanup, _workflow_storage  # noqa: PLW0603
-    global _harmonization_job_service
+    global _harmonization_job_service, _segmenter  # noqa: PLW0603
     _cde_recommender = None
+    _segmenter = None
     _harmonization_cache = None
     _harmonize_service = None
     _local_term_harmonizer = None
@@ -341,6 +354,7 @@ __all__ = [
     "get_harmonization_job_service",
     "get_cde_recommender",
     "get_reference_data_repository",
+    "get_segmenter",
     "get_upload_constraints",
     "get_upload_storage",
     "get_user_context",

@@ -51,6 +51,7 @@ class WorkflowFile(str, Enum):
     UPLOAD_METADATA = "upload_metadata"
     HARMONIZATION_MANIFEST_BASE = "harmonization_manifest_base"
     HARMONIZED_OUTPUT = "harmonized_output"
+    SEGMENTED_DATASET = "segmented_dataset"
     PV_MANIFEST = "pv_manifest"
     CDE_MAPPING = "cde_mapping"
     STAGE_THREE_JOB = "stage_three_job"
