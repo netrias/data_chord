@@ -16,6 +16,7 @@ from fastapi.concurrency import contextmanager_in_threadpool, run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse
 
 import src.app.dependencies as dependencies
+from src.api.schemas import SegmentationPayload
 from src.app.demo_mode import get_demo_upload
 from src.app.dependencies import get_upload_constraints
 from src.domain.cde import CDEInfo, DataModelSummary
@@ -357,6 +358,11 @@ async def load_analysis_state(request: Request, file_id: str) -> AnalyzeResponse
         ),
         column_renames=(
             {str(key): value for key, value in choices.column_renames.renames.items()} if choices is not None else {}
+        ),
+        segmentations=(
+            {str(key): SegmentationPayload.from_domain(spec) for key, spec in choices.segmentations.items()}
+            if choices is not None
+            else {}
         ),
     )
 

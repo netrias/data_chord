@@ -1,9 +1,20 @@
 {
-  "digest": "5ea76371e0fde23ee2fb902453607e80d889d9f1a3c6271d2ef737dca58a0bdc",
+  "digest": "91266cb5f1620a791284b03eb1d4329937677918f628ceb7b6424ec2d1318dd5",
   "model_count": 1,
   "models": [
     {
       "cdes": [
+        {
+          "cde_id": 9101,
+          "cde_key": "clinical_tumor_stage",
+          "cde_type": "pv",
+          "description": "Synthetic stage group for segmentation tests",
+          "values": [
+            "IIB",
+            "IIIA",
+            "IV"
+          ]
+        },
         {
           "cde_id": 376,
           "cde_key": "primary_diagnosis",
@@ -15,6 +26,16 @@
             "Diabetes",
             "Hypertension",
             "Lung Cancer"
+          ]
+        },
+        {
+          "cde_id": 9102,
+          "cde_key": "staging_system",
+          "cde_type": "pv",
+          "description": "Synthetic staging manual for segmentation tests",
+          "values": [
+            "AJCC 7th edition",
+            "AJCC 8th edition"
           ]
         }
       ],
