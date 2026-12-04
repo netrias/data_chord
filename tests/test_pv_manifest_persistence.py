@@ -127,6 +127,7 @@ def test_missing_snapshot_is_distinct_from_fetched_empty(tmp_path: Path) -> None
 
 
 def test_snapshot_from_stale_workflow_revision_is_rejected(tmp_path: Path) -> None:
+    # Given a snapshot and a newer workflow plan
     storage, user = _stored_workflow(tmp_path)
     loaded = _initial_state(storage, user)
     save_pv_snapshot(
@@ -143,6 +144,8 @@ def test_snapshot_from_stale_workflow_revision_is_rejected(tmp_path: Path) -> No
         ConfirmedMappingChoices.from_raw({"col_0000": "diagnosis"}, {}, {}),
     )
 
+    # When we request the PVs using the newer plan
+    # Then the snapshot tied to the previous revision is rejected
     with pytest.raises(PvSnapshotMismatchError):
         column_pv_sets(storage, user, newer, ["col_0000"])
 

@@ -227,7 +227,8 @@ def test_mapping_document_rejects_fields_from_another_entry_kind(invalid_entry: 
     payload = _valid_mapping_document()
     payload["mappings"] = [invalid_entry]
 
-    # When/Then: the document is unreadable.
+    # When the stored document is loaded
+    # Then the mixed entry makes the document unreadable
     with pytest.raises(CdeMappingUnreadableError, match="CDE mapping document"):
         CdeMappingDocumentStore.from_store(payload)
 

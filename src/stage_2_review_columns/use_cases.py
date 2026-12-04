@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi.concurrency import run_in_threadpool
-from netrias_client import read_tabular
+from netrias_client import TabularFormat, read_tabular
 
 from src.domain.cde import CdeType
 from src.domain.cde_catalog import CdeCatalog
@@ -26,6 +26,7 @@ from src.domain.segmentation import (
     require_valid_segmentations,
 )
 from src.domain.workflow_state import ConfirmedMappingChoices
+from src.persistence.segmented_tabular import validate_segmented_workbook_formulas
 from src.persistence.workflow_artifacts import open_upload_artifact
 from src.persistence.workflow_state_store import (
     LoadedWorkflowState,
@@ -143,6 +144,7 @@ async def save_confirmed_mapping_choices(
             payload.file_id,
             choices,
             expected_plan_version,
+            preserve_segmentations=payload.segmentations is None,
         )
     except WorkflowStateNotFoundError as exc:
         raise MappingWorkflowStateNotFoundError() from exc
@@ -166,14 +168,14 @@ async def _check_segmentations(
     if loaded is None:
         raise MappingWorkflowStateNotFoundError()
     columns = await run_in_threadpool(
-        _upload_column_keys, upload_storage, workflow_storage, user, file_id, loaded.state.selected_sheet,
+        _segmentation_source_columns, upload_storage, workflow_storage, user, file_id, loaded.state.selected_sheet,
     )
     model = await run_in_threadpool(reference_repository.load_model, loaded.state.data_model_version)
     require_valid_segmentations(segmentations, columns, model.catalog)
     return loaded
 
 
-def _upload_column_keys(
+def _segmentation_source_columns(
     upload_storage: UploadStorage, workflow_storage: WorkflowStorage, user: UserContext, file_id: str,
     selected_sheet: str | None,
 ) -> list[ColumnKey]:
@@ -181,6 +183,8 @@ def _upload_column_keys(
         if meta is None:
             raise MappingWorkflowStateNotFoundError()
         dataset = read_tabular(meta.saved_path, sheet_name=selected_sheet)
+        if dataset.source_format is TabularFormat.XLSX:
+            validate_segmented_workbook_formulas(meta.saved_path)
     return [column_key_from_string(column.key) for column in dataset.columns]
 
 
