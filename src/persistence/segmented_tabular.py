@@ -49,7 +49,7 @@ def write_segmented_tabular(
         write_tabular(output, segmented)
         return
     workbook = load_workbook(upload)
-    sheet = workbook[segmented.sheet_name] if segmented.sheet_name else workbook.worksheets[0]
+    sheet = workbook[segmented.sheet_name] if segmented.sheet_name is not None else workbook.worksheets[0]
     original_positions = column_positions(original.columns)
     shift = _ColumnShift(
         {original_positions[source_key] + 1: len(spec.parts) - 1 for source_key, spec in segmentations.items()}
@@ -112,7 +112,7 @@ def _shift_formula(formula: str, home_sheet: str, segmented_sheet: str, shift: _
         shifted = _shift_reference(token.value, home_sheet, segmented_sheet, shift)
         changed = changed or shifted != token.value
         token.value = shifted
-    return tokenizer.render() if changed else formula
+    return str(tokenizer.render()) if changed else formula
 
 
 def _shift_reference(reference: str, home_sheet: str, segmented_sheet: str, shift: _ColumnShift) -> str:

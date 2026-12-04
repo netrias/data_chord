@@ -135,25 +135,32 @@ class CdeMappingEntryStore(BaseModel):
     @model_validator(mode="after")
     def _check_entry_kind(self) -> Self:
         """Each entry is one of three kinds; reject fields that belong to another kind."""
-        segmented = self.mapping_source is MappingSource.SEGMENTED
-        if segmented and self.source_column_key is not None:
-            derived = derived_column_from_key(column_key_from_string(self.column_key))
-            if derived is None or str(derived.source_key) != self.source_column_key:
-                raise ValueError("a derived entry needs a derived column key from its source")
-            if self.output_column_name is None:
-                raise ValueError("a derived entry needs an output column name")
-            return self
-        if segmented:
-            if self.output_column_name is not None or self.cde_key is not None or self.cde_id is not None:
-                raise ValueError("a segmented source entry has no output column or CDE")
-            if self.segmentation_examples is not None:
-                raise ValueError("a segmented source entry has no examples")
-            return self
+        if self.mapping_source is not MappingSource.SEGMENTED:
+            self._check_mapped_entry()
+        elif self.source_column_key is None:
+            self._check_segmented_source_entry()
+        else:
+            self._check_derived_entry(self.source_column_key)
+        return self
+
+    def _check_mapped_entry(self) -> None:
         if self.output_column_name is None:
             raise ValueError("a mapping entry needs an output column name")
         if self.source_column_key is not None or self.segmentation_examples is not None:
             raise ValueError("only a derived entry has segmentation fields")
-        return self
+
+    def _check_segmented_source_entry(self) -> None:
+        if self.output_column_name is not None or self.cde_key is not None or self.cde_id is not None:
+            raise ValueError("a segmented source entry has no output column or CDE")
+        if self.segmentation_examples is not None:
+            raise ValueError("a segmented source entry has no examples")
+
+    def _check_derived_entry(self, source_column_key: str) -> None:
+        derived = derived_column_from_key(column_key_from_string(self.column_key))
+        if derived is None or str(derived.source_key) != source_column_key:
+            raise ValueError("a derived entry needs a derived column key from its source")
+        if self.output_column_name is None:
+            raise ValueError("a derived entry needs an output column name")
 
     @classmethod
     def from_domain(cls, entry: CdeMappingEntry) -> Self:
