@@ -239,9 +239,13 @@ _PART = {"letter": "A", "cde_key": "tumor_stage", "output_name": "Stage"}
         ("col_0001", _segmentation(examples=[{"source_value": "x", "parts": {"C": "y"}}]), None),
         ("col_0009", _segmentation(), None),
         ("col_0001", _segmentation(), {"col_0001~a": "tumor_stage"}),
+        ("col_0001", _segmentation(parts=[_PART, {**_PART, "letter": "B", "cde_key": "staging_system",
+                                                  "output_name": "   "}]), None),
+        ("col_0001", _segmentation(parts=[_PART, {**_PART, "letter": "B", "cde_key": "staging_system",
+                                                  "output_name": " Stage "}]), None),
     ],
     ids=["pass-through-cde", "one-part", "seven-parts", "repeated-cde", "derived-source", "unknown-example-letter",
-         "unknown-source-column", "derived-key-in-overrides"],
+         "unknown-source-column", "derived-key-in-overrides", "blank-output-name", "repeated-output-name"],
 )
 @pytest.mark.usefixtures("segmentation_model", "segmentation_on")
 async def test_invalid_segmentations_are_rejected_with_422(
@@ -260,6 +264,26 @@ async def test_invalid_segmentations_are_rejected_with_422(
     assert response.status_code == 422, response.text
     after = load_workflow_state(deps.get_workflow_storage(), deps.get_user_context(), file_id)
     assert after is not None and after.version == before.version
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_part_output_names_are_trimmed_like_column_renames(app_client: AsyncClient) -> None:
+    # Given an analyzed upload with segmentation enabled
+    file_id = await _analyzed(app_client)
+
+    # When Stage 2 saves parts whose output names have surrounding spaces
+    parts = [
+        {**_PART, "output_name": "  Stage "},
+        {"letter": "B", "cde_key": "staging_system", "output_name": "\tSystem"},
+    ]
+    response = await _save_choices(app_client, file_id, {"col_0001": _segmentation(parts=parts)})
+
+    # Then the stored names are trimmed
+    assert response.status_code == 200, response.text
+    choices = _stored_state(file_id).mapping_choices
+    assert choices is not None
+    spec = choices.segmentations[column_key_from_string("col_0001")]
+    assert [part.output_name for part in spec.parts] == ["Stage", "System"]
 
 
 @pytest.mark.usefixtures("segmentation_model", "segmentation_on")

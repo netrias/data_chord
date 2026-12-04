@@ -18,6 +18,7 @@ from netrias_client import TabularColumn, TabularDataset
 
 from src.domain.cde import CdeType
 from src.domain.cde_catalog import CdeCatalog
+from src.domain.column_renames import clean_output_name
 from src.domain.columns import ColumnKey, column_key_from_string, column_positions
 from src.domain.value_presence import is_missing_value
 
@@ -47,6 +48,7 @@ class SegmentationRule(StrEnum):
     PART_LETTERS = "part_letters"
     REPEATED_CDE = "repeated_cde"
     BLANK_OUTPUT_NAME = "blank_output_name"
+    REPEATED_OUTPUT_NAME = "repeated_output_name"
     DERIVED_SOURCE = "derived_source"
     UNKNOWN_EXAMPLE_LETTER = "unknown_example_letter"
     UNKNOWN_SOURCE_COLUMN = "unknown_source_column"
@@ -151,8 +153,12 @@ class SegmentationSpec:
             )
         if len({part.cde_key for part in self.parts}) != len(self.parts):
             raise InvalidSegmentationError(SegmentationRule.REPEATED_CDE, "Each part must map to a different CDE.")
-        if any(not part.output_name.strip() for part in self.parts):
+        if any(not part.output_name or part.output_name != clean_output_name(part.output_name) for part in self.parts):
             raise InvalidSegmentationError(SegmentationRule.BLANK_OUTPUT_NAME, "Each part needs an output column name.")
+        if len({part.output_name for part in self.parts}) != len(self.parts):
+            raise InvalidSegmentationError(
+                SegmentationRule.REPEATED_OUTPUT_NAME, "Each part needs a different output column name."
+            )
         letters = self.letters
         if any(letter not in letters for example in self.examples for letter in example.parts):
             raise InvalidSegmentationError(

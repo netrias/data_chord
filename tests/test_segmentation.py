@@ -73,10 +73,13 @@ def _rule(error: pytest.ExceptionInfo[InvalidSegmentationError]) -> Segmentation
         ("col_0001", (SegmentPart(_A, "a", "A"), SegmentPart(_C, "b", "B")), (), SegmentationRule.PART_LETTERS),
         ("col_0001", (SegmentPart(_A, "same", "A"), SegmentPart(_B, "same", "B")), (), SegmentationRule.REPEATED_CDE),
         ("col_0001", (SegmentPart(_A, "a", "A"), SegmentPart(_B, "b", " ")), (), SegmentationRule.BLANK_OUTPUT_NAME),
+        ("col_0001", (SegmentPart(_A, "a", "A"), SegmentPart(_B, "b", " B")), (), SegmentationRule.BLANK_OUTPUT_NAME),
+        ("col_0001", (SegmentPart(_A, "a", "A"), SegmentPart(_B, "b", "A")), (), SegmentationRule.REPEATED_OUTPUT_NAME),
         ("col_0001~a", _parts(2), (), SegmentationRule.DERIVED_SOURCE),
         ("col_0001", _parts(2), (SegmentationExample("x", {_C: "y"}),), SegmentationRule.UNKNOWN_EXAMPLE_LETTER),
     ],
-    ids=["one-part", "seven-parts", "out-of-order", "gap", "repeated-cde", "blank-name", "derived-source",
+    ids=["one-part", "seven-parts", "out-of-order", "gap", "repeated-cde", "blank-name", "untrimmed-name",
+         "repeated-name", "derived-source",
          "unknown-example-letter"],
 )
 def test_spec_rejects_each_broken_rule_with_a_typed_error(

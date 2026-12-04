@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.schemas import DatasetWorkflowIdField
 from src.domain.column_profile import ColumnProfilePayload
+from src.domain.column_renames import clean_output_name
 from src.domain.columns import ColumnKey, column_key_from_string
 from src.domain.segmentation import SegmentationExample, SegmentationSpec, SegmentLetter, SegmentPart
 
@@ -58,7 +59,9 @@ class SegmentationRequest(BaseModel):
         """Raises ``InvalidSegmentationError`` when the request breaks a segmentation rule."""
         return SegmentationSpec(
             source_key=source_key,
-            parts=tuple(SegmentPart(part.letter, part.cde_key, part.output_name) for part in self.parts),
+            parts=tuple(
+                SegmentPart(part.letter, part.cde_key, clean_output_name(part.output_name)) for part in self.parts
+            ),
             examples=tuple(SegmentationExample(example.source_value, example.parts) for example in self.examples),
         )
 
