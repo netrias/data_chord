@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from enum import Enum, StrEnum
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 from src.domain.column_outcomes import FinalValueReviewStatus
 
@@ -41,7 +41,10 @@ class HarmonizationColumnBreakdown(BaseModel):
     column_name: str
     label: str
     column_key: str | None = None
-    output_column_index: int | None = Field(default=None, ge=0)
+    # Job summaries stored before this field was renamed name it source_column_index.
+    output_column_index: int | None = Field(
+        default=None, ge=0, validation_alias=AliasChoices("output_column_index", "source_column_index"),
+    )
     review_status: FinalValueReviewStatus | None = None
     total_rows: int
     changed_rows: int

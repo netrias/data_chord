@@ -183,6 +183,32 @@ def test_current_harmonization_job_round_trips_without_derived_url() -> None:
     }
 
 
+def test_stored_job_summary_reads_the_old_source_column_index_name() -> None:
+    # Given a stored job summary written before source_column_index was renamed
+    stored = HarmonizationJobState.queued(
+        polling_job_id="job-1", file_id=_FILE_ID, plan_version="plan-1", worker_id="worker-1",
+        now=datetime(2026, 8, 6, tzinfo=UTC),
+    ).to_store()
+    stored["manifest_summary"] = {
+        "total_terms": 1, "changed_terms": 1, "match_fidelity_counts": [], "non_conformant_terms": 0,
+        "column_breakdowns": [{
+            "column_name": "stage", "label": "Stage", "column_key": "col_0001", "source_column_index": 1,
+            "total_rows": 1, "changed_rows": 1, "unchanged_rows": 0, "unique_terms": 1, "unique_terms_changed": 1,
+            "unique_terms_unchanged": 0, "match_fidelity_counts_changed": [],
+        }],
+    }
+
+    # When it is loaded and saved again
+    loaded = HarmonizationJobState.from_store(stored, _FILE_ID)
+
+    # Then the old name fills output_column_index, and the new name is written
+    assert loaded.manifest_summary is not None
+    assert loaded.manifest_summary.column_breakdowns[0].output_column_index == 1
+    resaved = loaded.to_store()["manifest_summary"]
+    assert isinstance(resaved, dict)
+    assert resaved["column_breakdowns"][0]["output_column_index"] == 1
+
+
 @pytest.mark.parametrize(
     "required_field",
     [
