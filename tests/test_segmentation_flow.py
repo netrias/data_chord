@@ -15,6 +15,7 @@ from unittest.mock import Mock
 import pytest
 from httpx import AsyncClient
 from openpyxl import Workbook, load_workbook
+from openpyxl.worksheet.formula import DataTableFormula
 
 import src.app.dependencies as deps
 from src.domain.cde import CDEInfo, CdeType
@@ -813,12 +814,18 @@ async def test_segmented_workbook_clears_absent_parts_and_writes_literal_text(
         assert (sheet["B3"].value, sheet["B3"].data_type) == ("=1+1", "s")
 
 
+@pytest.mark.parametrize("formula", [
+    pytest.param("=SUM(Patients!C2#)", id="spill"),
+    pytest.param(DataTableFormula(ref="A1:C2", r1="C2"), id="what-if-table"),
+])
 @pytest.mark.usefixtures("segmentation_model", "segmentation_on")
-async def test_workbook_with_unhandled_formula_is_rejected_before_saving(app_client: AsyncClient) -> None:
+async def test_workbook_with_unhandled_formula_is_rejected_before_saving(
+    app_client: AsyncClient, formula: str | DataTableFormula,
+) -> None:
     # Given a workbook with an unsupported formula on another sheet
     file_id = await _analyzed_workbook(app_client, {
         "Patients": [["id", "stage", "site"], ["1", "IV", "Lung"]],
-        "Notes": [["=SUM(Patients!C2#)"]],
+        "Notes": [[formula]],
     })
     before = load_workflow_state(deps.get_workflow_storage(), deps.get_user_context(), file_id)
     assert before is not None

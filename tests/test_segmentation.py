@@ -426,7 +426,7 @@ def test_segmented_workbook_shifts_only_references_into_the_segmented_sheet(
     patients.append(["id", "stage", "score", "f"])
     patients.append([1, "IIIA (AJCC 8)", 3, "=SUM(C:C)+SUM(1:1)+TAX+C2+'My Patients'!C2+Other!C2+Table1[x]"])
     other = workbook.create_sheet("Other")
-    other.append(["=C1+'My Patients'!$C$1:D2+'My Patients'!A1"])
+    other.append(["=C1+'My Patients'!$C$1:D2+'My Patients'!A1+SUM('My Patients'!C1:'my patients'!D2)"])
     other["XFD10000"] = "sparse note"
     workbook.save(upload)
     original = read_tabular(upload, sheet_name="My Patients")
@@ -452,7 +452,9 @@ def test_segmented_workbook_shifts_only_references_into_the_segmented_sheet(
         ["id", "Stage", "System", "score", "f"],
         [1, "IIIA", "AJCC 8", 3, "=SUM(D:D)+SUM(1:1)+TAX+D2+'My Patients'!D2+Other!C2+Table1[x]"],
     ]
-    assert written["Other"]["A1"].value == "=C1+'My Patients'!$D$1:E2+'My Patients'!A1"
+    assert written["Other"]["A1"].value == (
+        "=C1+'My Patients'!$D$1:E2+'My Patients'!A1+SUM('My Patients'!D1:'my patients'!E2)"
+    )
     assert written["Other"]["XFD10000"].value == "sparse note"
     assert written.calculation.fullCalcOnLoad is True
 
