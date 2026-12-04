@@ -367,10 +367,10 @@ async def test_dynamo_cache_retries_unprocessed_reads(
             "column_type": cached.column_type,
             "matches": [
                 {
-                    "cde_id": 42,
+                    "cde_id": 999,
                     "cde_key": "diagnosis",
                     "rank": 1,
-                    "confidence": 0.9,
+                    "confidence": 0.91,
                     "harmonization": "harmonizable",
                 }
             ],
@@ -386,7 +386,44 @@ async def test_dynamo_cache_retries_unprocessed_reads(
 
     # Then the retry returns the cached recommendation.
     assert dynamodb.read_calls == 2
-    assert results["cache-key"].matches[0].cde_key == "diagnosis"
+    assert results == {"cache-key": cached}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        [],
+        {
+            "column_name": "diagnosis",
+            "column_type": "categorical",
+            "matches": [
+                {
+                    "cde_id": 999,
+                    "cde_key": "diagnosis",
+                    "rank": 1,
+                    "confidence": "0.91",
+                    "harmonization": "harmonizable",
+                }
+            ],
+        },
+    ],
+    ids=["wrong-row-shape", "string-confidence"],
+)
+async def test_dynamo_cache_treats_invalid_result_as_a_miss(
+    monkeypatch: pytest.MonkeyPatch, payload: object,
+) -> None:
+    # Given DynamoDB returns a cache row with a result that violates the stored schema.
+    dynamodb = _PartialDynamo({"cache_key": "cache-key", "result": json.dumps(payload)})
+    monkeypatch.setattr(cache_module, "_get_resource", lambda _region: dynamodb)
+    monkeypatch.setattr(cache_module.time, "sleep", lambda _seconds: None)
+    cache = DynamoRecommendationCache("cache-table", "us-east-2")
+
+    # When the application loads the cached recommendation.
+    results = await cache.load_many(["cache-key"])
+
+    # Then the invalid result is treated as a cache miss.
+    assert results == {}
 
 
 @pytest.mark.asyncio

@@ -10,18 +10,12 @@ import hashlib
 import json
 import logging
 import time
-from typing import Any, Protocol, TypedDict, get_args
+from typing import Any, Protocol, TypedDict
 
 import boto3
+from pydantic import TypeAdapter
 
 from src.cde_recommend.types import CDEMatch, ColumnResult, ColumnType, Harmonization
-
-# Derived from the ColumnType Literal so types.py remains the single owner
-# of the dtype set — adding a dtype there automatically updates the validator.
-_VALID_COLUMN_TYPES: tuple[str, ...] = get_args(ColumnType)
-# Derived from the Harmonization StrEnum for the same reason — adding a variant
-# there automatically updates the cache-row validator without a second edit.
-_VALID_HARMONIZATIONS: frozenset[str] = frozenset(h.value for h in Harmonization)
 
 logger = logging.getLogger(__name__)
 
@@ -152,8 +146,7 @@ def _load_cached_results(
             # wrong type, or a legacy-prefix entry that slipped through on a
             # shared table — is treated as a miss rather than crashing the request.
             try:
-                result_data = json.loads(item["result"])
-                results[cache_key] = _deserialize_column_result(result_data)
+                results[cache_key] = _deserialize_column_result(item["result"])
             except (ValueError, KeyError, TypeError):
                 logger.warning("Skipping unreadable cache entry %s", cache_key)
 
@@ -278,6 +271,9 @@ class _CachedColumnResult(TypedDict):
     matches: list[_CachedMatch]
 
 
+_CACHE_RESULT_ADAPTER = TypeAdapter(_CachedColumnResult)
+
+
 def _serialize_column_result(result: ColumnResult) -> _CachedColumnResult:
     return {
         "column_name": result.column_name,
@@ -295,41 +291,17 @@ def _serialize_column_result(result: ColumnResult) -> _CachedColumnResult:
     }
 
 
-def _deserialize_column_result(data: _CachedColumnResult) -> ColumnResult:
-    """Deserialize a v4 cache row into a ColumnResult; raise if structurally invalid.
-
-    Raises ``ValueError`` / ``KeyError`` / ``TypeError`` for any missing or
-    malformed field. Callers in ``_load_cached_results`` catch all three and
-    treat the entry as a cache miss. The row-validity policy is uniform:
-    every field uses strict access so a structurally broken row never
-    surfaces as a partially-populated match (e.g. a zero-confidence hit).
-    The harmonization check is belt-and-suspenders — the v3 → v4 prefix bump
-    structurally orphans every pre-harmonization row, so this path never sees
-    one in practice, but a future drift will fail loudly rather than silently
-    defaulting to a stale enum value.
-    """
-    raw_column_type = data.get("column_type")
-    if raw_column_type not in _VALID_COLUMN_TYPES:
-        raise ValueError(
-            f"Cached entry missing or invalid column_type: {raw_column_type!r}; "
-            f"expected one of {_VALID_COLUMN_TYPES}."
+def _deserialize_column_result(payload: str | bytes | bytearray) -> ColumnResult:
+    """Validate the stored JSON before it can become a cache hit."""
+    data = _CACHE_RESULT_ADAPTER.validate_json(payload, strict=True)
+    matches = [
+        CDEMatch(
+            cde_id=match["cde_id"],
+            cde_key=match["cde_key"],
+            rank=match["rank"],
+            confidence=match["confidence"],
+            harmonization=Harmonization(match["harmonization"]),
         )
-
-    matches: list[CDEMatch] = []
-    for m in data["matches"]:
-        raw_harmonization = m.get("harmonization")
-        if raw_harmonization not in _VALID_HARMONIZATIONS:
-            raise ValueError(
-                f"Cached match missing or invalid harmonization: {raw_harmonization!r}; "
-                f"expected one of {sorted(_VALID_HARMONIZATIONS)}."
-            )
-        matches.append(
-            CDEMatch(
-                cde_id=m["cde_id"],
-                cde_key=m["cde_key"],
-                rank=m["rank"],
-                confidence=m["confidence"],
-                harmonization=Harmonization(raw_harmonization),
-            )
-        )
-    return ColumnResult(column_name=data["column_name"], matches=matches, column_type=raw_column_type)
+        for match in data["matches"]
+    ]
+    return ColumnResult(column_name=data["column_name"], matches=matches, column_type=data["column_type"])

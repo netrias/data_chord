@@ -16,8 +16,8 @@ _SHARED_TEMPLATE_DIR = Path(__file__).parent / "templates"
 def templates_for_stage(stage_template_dir: Path) -> Jinja2Templates:
     """Load stage-owned templates before shared page components."""
     templates = Jinja2Templates(directory=[str(stage_template_dir), str(_SHARED_TEMPLATE_DIR)])
-    # Jinja's globals accept values beyond the built-ins in its initial dictionary.
-    template_globals = cast(MutableMapping[str, object], templates.env.globals)
+    # Jinja supports custom globals. ty infers the value types from the built-in defaults.
+    template_globals = cast(MutableMapping[str, object], templates.env.globals)  # ty: ignore[disjoint-cast]
     template_globals["app_path_for"] = _app_path_for
     template_globals["workflow_path_for"] = _workflow_path_for
     return templates

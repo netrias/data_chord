@@ -61,14 +61,6 @@
         "lineCount": 3
       }
     ],
-    "src/cde_recommend/result_cache.py": [
-      {
-        "rule": "unsound-assignment",
-        "startColumn": 39,
-        "endColumn": 59,
-        "lineCount": 1
-      }
-    ],
     "src/domain/cde.py": [
       {
         "rule": "truthiness-test-of-none-union",
@@ -242,14 +234,6 @@
         "rule": "truthiness-test-of-none-union",
         "startColumn": 27,
         "endColumn": 42,
-        "lineCount": 1
-      }
-    ],
-    "src/shared/jinja.py": [
-      {
-        "rule": "disjoint-cast",
-        "startColumn": 23,
-        "endColumn": 79,
         "lineCount": 1
       }
     ],
