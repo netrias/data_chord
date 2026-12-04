@@ -82,13 +82,15 @@ class SaveMappingChoicesRequest(BaseModel):
     plan_version: str | None = None
     manual_overrides: dict[str, str | None] = Field(default_factory=dict)
     column_renames: dict[str, str] = Field(default_factory=dict)
-    segmentations: dict[str, SegmentationPayload] = Field(default_factory=dict)
+    # Omit to keep the current segmentations. Send an empty map to clear them.
+    segmentations: dict[str, SegmentationPayload] | None = None
 
     def segmentation_specs(self) -> dict[ColumnKey, SegmentationSpec]:
-        return {
-            column_key_from_string(source_key): request.to_domain(column_key_from_string(source_key))
-            for source_key, request in self.segmentations.items()
-        }
+        by_source = {}
+        for raw_key, request in (self.segmentations or {}).items():
+            source_key = column_key_from_string(raw_key)
+            by_source[source_key] = request.to_domain(source_key)
+        return by_source
 
 
 class SaveMappingChoicesResponse(BaseModel):

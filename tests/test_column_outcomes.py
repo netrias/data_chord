@@ -126,33 +126,43 @@ def test_final_value_review_status_is_explicit(
     )
 
 
-def test_columns_are_sorted_by_source_index_not_activity_or_label() -> None:
-    summaries = summarize_column_outcomes([
+def test_columns_are_sorted_by_output_index_not_activity_or_label() -> None:
+    # Given columns whose labels and activity do not follow output order
+    outcomes = [
         _outcome(column_index=2, label="alpha", original="A", final="B"),
         _outcome(column_index=0, label="zeta", original="Z", final="Z"),
         _outcome(column_index=1, label="middle", original="M", final="M"),
-    ])
+    ]
 
+    # When we summarize the outcomes
+    summaries = summarize_column_outcomes(outcomes)
+
+    # Then the summaries follow their output positions
     assert [summary.output_column_index for summary in summaries] == [0, 1, 2]
     assert [summary.column_label for summary in summaries] == ["zeta", "middle", "alpha"]
 
 
 def test_one_column_key_cannot_mix_source_identity() -> None:
+    # Given outcomes that share a column key and disagree on position and label
+    outcomes = [
+        _outcome(column_index=0, label="diagnosis"),
+        FinalizedValueOutcome(
+            column_key=column_key_for_index(0),
+            output_column_index=1,
+            column_label="other",
+            original_value="A",
+            final_value="A",
+            final_value_source=FinalValueSource.SOURCE,
+            occurrence_count=1,
+            pv_set_available=True,
+            is_pv_conformant=True,
+        ),
+    ]
+
+    # When we summarize the outcomes
+    # Then their conflicting identity is rejected
     with pytest.raises(ValueError, match="Inconsistent identity"):
-        summarize_column_outcomes([
-            _outcome(column_index=0, label="diagnosis"),
-            FinalizedValueOutcome(
-                column_key=column_key_for_index(0),
-                output_column_index=1,
-                column_label="other",
-                original_value="A",
-                final_value="A",
-                final_value_source=FinalValueSource.SOURCE,
-                occurrence_count=1,
-                pv_set_available=True,
-                is_pv_conformant=True,
-            ),
-        ])
+        summarize_column_outcomes(outcomes)
 
 
 def test_invalid_occurrence_count_is_rejected() -> None:

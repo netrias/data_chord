@@ -70,6 +70,9 @@ durable form that later stages read, and an audit link back to their source.
      columns.
    - A formula that read a segmented source column reads its first derived
      column.
+   - Stage 2 rejects segmentation if the workbook contains formula syntax
+     that the rewriter cannot parse. Replace those formulas with values or
+     upload a CSV before trying again.
 
 5. **Provenance.** Manifest rows for derived columns store the derived
    `column_key`; the key itself names its source. The CDE mapping audit has one

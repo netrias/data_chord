@@ -12,7 +12,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 import src.app.dependencies as dependencies
 from src.api.schemas import DatasetWorkflowIdField
@@ -20,6 +20,7 @@ from src.domain.cde import CDEInfo
 from src.domain.data_model_version_reference import DataModelVersionReference
 from src.domain.reference_data import ReferenceDataError, ReferenceModelNotFoundError
 from src.domain.segmentation import InvalidSegmentationError, SegmentationError
+from src.persistence.segmented_tabular import UnsupportedWorkbookFormulaError
 from src.persistence.workflow_state_store import WorkflowStateUnreadableError, load_workflow_state
 from src.settings import is_segmentation_enabled
 from src.shared.jinja import templates_for_stage
@@ -280,6 +281,12 @@ async def save_mapping_choices(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=_SEGMENTATION_DISABLED_DETAIL,
         ) from exc
+    except UnsupportedWorkbookFormulaError:
+        return JSONResponse(
+            {"detail": "This workbook contains a formula Data Chord cannot adjust for segmentation. "
+             "Replace unsupported formulas with values or upload a CSV."},
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
     except InvalidSegmentationError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=exc.detail) from exc
     except ReferenceModelNotFoundError:

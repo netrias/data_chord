@@ -252,6 +252,52 @@ async def test_flag_on_saves_segmentations_in_workflow_state_v4(
 _PART = {"letter": "A", "cde_key": "tumor_stage", "output_name": "Stage"}
 
 
+@pytest.mark.parametrize("flag", ["true", "false"])
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_mapping_confirmation_keeps_an_omitted_segmentation(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch, flag: str,
+) -> None:
+    # Given a saved segmentation and a client that does not submit that field
+    file_id = await _analyzed(app_client)
+    saved = await _save_choices(app_client, file_id, {"col_0001": _segmentation()})
+    assert saved.status_code == 200, saved.text
+    before = _stored_state(file_id).mapping_choices
+    assert before is not None and before.segmentations
+    monkeypatch.setenv("DATA_CHORD_SEGMENTATION_ENABLED", flag)
+
+    # When the client confirms mappings without changing segmentation
+    response = await app_client.post(
+        "/stage-2/choices",
+        json={"file_id": file_id, "plan_version": saved.json()["plan_version"], "column_renames": {"col_0000": "ID"}},
+    )
+
+    # Then the new rename and the existing segmentation are both saved
+    assert response.status_code == 200, response.text
+    after = _stored_state(file_id).mapping_choices
+    assert after is not None
+    assert after.segmentations == before.segmentations
+    assert dict(after.column_renames.renames) == {column_key_from_string("col_0000"): "ID"}
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_mapping_confirmation_clears_segmentations_with_an_explicit_empty_map(app_client: AsyncClient) -> None:
+    # Given a workflow with a saved segmentation
+    file_id = await _analyzed(app_client)
+    response = await _save_choices(app_client, file_id, {"col_0001": _segmentation()})
+    assert response.status_code == 200, response.text
+    assert _stored_state(file_id).to_store()["schema_version"] == 4
+
+    # When the client explicitly submits an empty segmentation map
+    cleared = await _save_choices(app_client, file_id, {})
+
+    # Then the plan is saved without segmentation in schema 3
+    assert cleared.status_code == 200, cleared.text
+    state = _stored_state(file_id)
+    assert state.mapping_choices is not None
+    assert dict(state.mapping_choices.segmentations) == {}
+    assert state.to_store()["schema_version"] == 3
+
+
 @pytest.mark.parametrize(
     ("source", "segmentation", "overrides"),
     [
@@ -712,10 +758,10 @@ async def test_segmented_workbook_keeps_native_numbers_dates_and_formulas(
     visit = datetime(2024, 3, 1, 9, 30)
     patients: list[list[object]] = [
         ["id", "stage", "visit", "score", "double_id", "score_x10"],
-        [1, "IIIA (AJCC 8)", visit, 2.5, "=A2*2", "=D2*10"],
+        [1, "IIIA (AJCC 8)", visit, 2.5, "=A2*2", "=d2*10"],
         [2, "iv", visit, 4.0, "=A3*2", "=SUM($D$2:D3)"],
     ]
-    file_id = await _analyzed_workbook(app_client, {"Patients": patients, "Notes": [["=Patients!D2"]]})
+    file_id = await _analyzed_workbook(app_client, {"Patients": patients, "Notes": [["=patients!D2"]]})
     overrides: dict[str, str | None] = {f"col_000{index}": None for index in (0, 2, 3, 4, 5)}
     saved = await _save_choices(app_client, file_id, {"col_0001": _segmentation()}, overrides)
     assert saved.status_code == 200, saved.text
@@ -734,7 +780,62 @@ async def test_segmented_workbook_keeps_native_numbers_dates_and_formulas(
         values = _sheet_values(workbook, "Patients")
         assert values == expected_patients
         assert [type(value) for value in values[1]] == [int, str, str, datetime, float, str, str]
-        assert _sheet_values(workbook, "Notes") == [["=Patients!E2"]]
+        assert _sheet_values(workbook, "Notes") == [["=patients!E2"]]
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_segmented_workbook_clears_absent_parts_and_writes_literal_text(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given a workbook whose first derived part is absent for one value and literal text for another
+    segmenter = _FixedSegmenter({
+        "unsplit original": {SegmentLetter.B: "AJCC 8"},
+        "unapproved text": {SegmentLetter.A: "=1+1"},
+    })
+    _install(monkeypatch, segmenter, _Provider())
+    file_id = await _analyzed_workbook(app_client, {
+        "Patients": [["id", "stage", "site"], ["1", "unsplit original", "Lung"], ["2", "unapproved text", "Heart"]],
+    })
+    saved = await _save_choices(app_client, file_id, {"col_0001": _segmentation(parts=[
+        {"letter": "A", "cde_key": "tumor_stage", "output_name": "=Stage"},
+        {"letter": "B", "cde_key": "staging_system", "output_name": "System"},
+    ], examples=[])})
+    assert saved.status_code == 200, saved.text
+
+    # When Stage 3 harmonizes and Stage 5 exports the workbook
+    assert (await _harmonized(app_client, file_id))["status"] == "succeeded"
+
+    # Then both XLSX files have a blank in place of the old value and represent new text as text
+    for workbook in (_harmonized_workbook(file_id), await _downloaded_workbook(app_client, file_id)):
+        sheet = workbook["Patients"]
+        assert sheet["B2"].value is None
+        assert sheet["C2"].value == "AJCC 8"
+        assert (sheet["B1"].value, sheet["B1"].data_type) == ("=Stage", "s")
+        assert (sheet["B3"].value, sheet["B3"].data_type) == ("=1+1", "s")
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_workbook_with_unhandled_formula_is_rejected_before_saving(app_client: AsyncClient) -> None:
+    # Given a workbook with an unsupported formula on another sheet
+    file_id = await _analyzed_workbook(app_client, {
+        "Patients": [["id", "stage", "site"], ["1", "IV", "Lung"]],
+        "Notes": [["=SUM(Patients!C2#)"]],
+    })
+    before = load_workflow_state(deps.get_workflow_storage(), deps.get_user_context(), file_id)
+    assert before is not None
+
+    # When the curator confirms choices that would segment the workbook
+    response = await _save_choices(app_client, file_id, {"col_0001": _segmentation()})
+
+    # Then the curator gets an actionable error and the plan remains unchanged
+    assert response.status_code == 422, response.text
+    assert response.json() == {
+        "detail": "This workbook contains a formula Data Chord cannot adjust for segmentation. "
+        "Replace unsupported formulas with values or upload a CSV.",
+    }
+    after = load_workflow_state(deps.get_workflow_storage(), deps.get_user_context(), file_id)
+    assert after is not None and after.version == before.version
+
 
 
 @pytest.mark.usefixtures("segmentation_model", "segmentation_on")
