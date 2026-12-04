@@ -452,4 +452,44 @@ describe('Segmentation dialog', () => {
     assert.equal($('.seg-cb-pvs').textContent.trim(), 'The permissible values did not load.');
     assert.equal(loads, 1);
   });
+
+  it('moves the CDE preview with the arrow keys in the search box and picks with Enter', async () => {
+    // Given the CDE list is open for slot A
+    open();
+    click(slot('A'));
+    const search = $('.seg-cde-search');
+    const firstId = search.getAttribute('aria-activedescendant');
+    assert.equal(document.getElementById(firstId).dataset.cde, 'clinical_tumor_stage');
+    assert.deepEqual($$('[data-seg="pick-cde"]').map((el) => el.getAttribute('tabindex')), ['-1', '-1', '-1']);
+
+    // When the curator presses ArrowDown, then Enter, in the search box
+    key(search, 'ArrowDown');
+    const activeCde = document.getElementById(search.getAttribute('aria-activedescendant')).dataset.cde;
+    key(search, 'Enter');
+    await sleep(PICK_WAIT_MS);
+
+    // Then the next CDE was active, and Enter put it in slot A
+    assert.equal(activeCde, 'staging_system');
+    assert.equal(slot('A').getAttribute('aria-label'), 'Part A: staging_system');
+  });
+
+  it('does not pick a CDE when Enter is pressed on Close or a slot remove button', async () => {
+    // Given three slots and the CDE list open for slot A, with a CDE previewed
+    open();
+    click($('[data-seg="add-slot"]'));
+    await sleep(PICK_WAIT_MS);
+    click(slot('A'));
+    assert.ok($('.seg-cde-search').getAttribute('aria-activedescendant'));
+
+    // When Enter is pressed on Close and on slot C's remove button
+    key($('[data-seg="close"]'), 'Enter');
+    key($('[data-seg="remove-slot"][data-index="2"]'), 'Enter');
+    await sleep(PICK_WAIT_MS);
+
+    // Then no slot got a CDE
+    assert.deepEqual(
+      $$('[data-seg="toggle-slot"]').map((el) => el.getAttribute('aria-label')),
+      ['Part A: no CDE chosen', 'Part B: no CDE chosen', 'Part C: no CDE chosen'],
+    );
+  });
 });

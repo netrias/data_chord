@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {
   applyBlockedReason,
   checkBody,
+  correctionIsExample,
   examples,
   freeValues,
   isStale,
@@ -176,5 +177,22 @@ describe('Segmentation draft', () => {
     // Then each row may not reuse a sampled value or the other row's value
     assert.deepEqual(forSecond, ['I (AJCC 6)']);
     assert.deepEqual(forFirst, ['IIB (AJCC 8)', 'I (AJCC 6)']);
+  });
+
+  it('treats an all-blank correction like an all-blank added row, before and after it leaves the sample', () => {
+    // Given a correction that blanks the only part the segmenter found for "iv"
+    const draft = withCell(checked(filledDraft(), FIRST_SAMPLES), 'r2', 'stage', '');
+    const ivSample = FIRST_SAMPLES[2];
+
+    // When the next check does not sample "iv"
+    const rechecked = checked(draft, LATER_SAMPLES);
+
+    // Then the row is kept in the draft, but under the one rule (an example needs a part) it is never sent
+    assert.equal(correctionIsExample(draft, ivSample), false);
+    assert.deepEqual(examples(draft), []);
+    assert.deepEqual(rechecked.added.map((row) => [row.value, Object.fromEntries(row.parts)]), [
+      ['iv', { stage: '', system: '' }],
+    ]);
+    assert.deepEqual(examples(rechecked), []);
   });
 });

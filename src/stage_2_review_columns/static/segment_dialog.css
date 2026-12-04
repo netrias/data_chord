@@ -185,32 +185,41 @@
 
 @keyframes seg-dm-comma { 0%, 24% { opacity: 1; } 32%, 100% { opacity: 0; } }
 @keyframes seg-dm-fin { 0%, 55% { opacity: 0; } 63%, 93% { opacity: 1; } 100% { opacity: 0; } }
-.seg-dm--big .seg-dm-l { animation: seg-dmb-l 7s ease-in-out infinite; }
-.seg-dm--big .seg-dm-r { animation: seg-dmb-r 7s ease-in-out infinite; }
+.seg-dm .seg-dm-l { animation: seg-dm-l 7s ease-in-out infinite; }
+.seg-dm .seg-dm-r { animation: seg-dm-r 7s ease-in-out infinite; }
+/* One split story for both sizes: each size sets where the pieces go and how they look at the start. */
+.seg-dm--big {
+  --dm-start-bg: var(--white); --dm-start-fg: var(--gray-900); --dm-round: 16px;
+  --dm-nudge: 12px; --dm-dx: 142px; --dm-dy: 174px; --dm-scale: 0.72;
+}
+.seg-dm--tip {
+  --dm-start-bg: rgba(255, 255, 255, 0.14); --dm-start-fg: var(--white); --dm-round: 8px;
+  --dm-nudge: 5px; --dm-dx: 62px; --dm-dy: 64px; --dm-scale: 0.85;
+}
+@keyframes seg-dm-l {
+  0% { opacity: 0; transform: none; background: var(--dm-start-bg); color: var(--dm-start-fg); border-radius: var(--dm-round) 0 0 var(--dm-round); }
+  3%, 14% { opacity: 1; transform: none; background: var(--dm-start-bg); color: var(--dm-start-fg); border-radius: var(--dm-round) 0 0 var(--dm-round); }
+  24% { opacity: 1; transform: none; background: var(--azure-100); color: var(--azure-700); border-radius: var(--dm-round) 0 0 var(--dm-round); }
+  34% { opacity: 1; transform: translate(calc(-1 * var(--dm-nudge)), 0); background: var(--azure-100); color: var(--azure-700); border-radius: var(--dm-round); }
+  54% { opacity: 1; transform: translate(calc(7ch - var(--dm-dx)), var(--dm-dy)) scale(var(--dm-scale)); background: var(--azure-100); color: var(--azure-700); border-radius: var(--dm-round); }
+  61%, 100% { opacity: 0; transform: translate(calc(7ch - var(--dm-dx)), var(--dm-dy)) scale(var(--dm-scale)); background: var(--azure-100); color: var(--azure-700); border-radius: var(--dm-round); }
+}
+@keyframes seg-dm-r {
+  0% { opacity: 0; transform: none; background: var(--dm-start-bg); color: var(--dm-start-fg); border-radius: 0 var(--dm-round) var(--dm-round) 0; }
+  3%, 14% { opacity: 1; transform: none; background: var(--dm-start-bg); color: var(--dm-start-fg); border-radius: 0 var(--dm-round) var(--dm-round) 0; }
+  24% { opacity: 1; transform: none; background: #e4dcfb; color: #4c1d95; border-radius: 0 var(--dm-round) var(--dm-round) 0; }
+  34% { opacity: 1; transform: translate(var(--dm-nudge), 0); background: #e4dcfb; color: #4c1d95; border-radius: var(--dm-round); }
+  54% { opacity: 1; transform: translate(calc(var(--dm-dx) - 3.5ch), var(--dm-dy)) scale(var(--dm-scale)); background: #e4dcfb; color: #4c1d95; border-radius: var(--dm-round); }
+  61%, 100% { opacity: 0; transform: translate(calc(var(--dm-dx) - 3.5ch), var(--dm-dy)) scale(var(--dm-scale)); background: #e4dcfb; color: #4c1d95; border-radius: var(--dm-round); }
+}
 .seg-dm .seg-dm-comma { animation: seg-dm-comma 7s ease-in-out infinite; }
 .seg-dm .seg-dm-fin { animation: seg-dm-fin 7s ease-in-out infinite; }
-@keyframes seg-dmb-l {
-  0% { opacity: 0; transform: translate(0, 0) scale(1); background: var(--white); color: var(--gray-900); border-radius: 16px 0 0 16px; }
-  3%, 14% { opacity: 1; transform: translate(0, 0) scale(1); background: var(--white); color: var(--gray-900); border-radius: 16px 0 0 16px; }
-  24% { opacity: 1; transform: translate(0, 0) scale(1); background: var(--azure-100); color: var(--azure-700); border-radius: 16px 0 0 16px; }
-  34% { opacity: 1; transform: translate(-12px, 0) scale(1); background: var(--azure-100); color: var(--azure-700); border-radius: 16px; }
-  54% { opacity: 1; transform: translate(calc(-142px + 7ch), 174px) scale(0.72); background: var(--azure-100); color: var(--azure-700); border-radius: 16px; }
-  61%, 100% { opacity: 0; transform: translate(calc(-142px + 7ch), 174px) scale(0.72); background: var(--azure-100); color: var(--azure-700); border-radius: 16px; }
-}
-@keyframes seg-dmb-r {
-  0% { opacity: 0; transform: translate(0, 0) scale(1); background: var(--white); color: var(--gray-900); border-radius: 0 16px 16px 0; }
-  3%, 14% { opacity: 1; transform: translate(0, 0) scale(1); background: var(--white); color: var(--gray-900); border-radius: 0 16px 16px 0; }
-  24% { opacity: 1; transform: translate(0, 0) scale(1); background: #e4dcfb; color: #4c1d95; border-radius: 0 16px 16px 0; }
-  34% { opacity: 1; transform: translate(12px, 0) scale(1); background: #e4dcfb; color: #4c1d95; border-radius: 16px; }
-  54% { opacity: 1; transform: translate(calc(142px - 3.5ch), 174px) scale(0.72); background: #e4dcfb; color: #4c1d95; border-radius: 16px; }
-  61%, 100% { opacity: 0; transform: translate(calc(142px - 3.5ch), 174px) scale(0.72); background: #e4dcfb; color: #4c1d95; border-radius: 16px; }
-}
 
 /* Small, on the dark tooltip */
 .seg-dm--tip { width: 256px; height: 92px; font-size: 13px; }
 .seg-dm--tip .seg-dm-p { height: 28px; line-height: 28px; box-shadow: none; }
-.seg-dm--tip .seg-dm-l { border-radius: 8px 0 0 8px; animation: seg-dmt-l 7s ease-in-out infinite; }
-.seg-dm--tip .seg-dm-r { border-radius: 0 8px 8px 0; animation: seg-dmt-r 7s ease-in-out infinite; }
+.seg-dm--tip .seg-dm-l { border-radius: 8px 0 0 8px; }
+.seg-dm--tip .seg-dm-r { border-radius: 0 8px 8px 0; }
 .seg-dm--tip .seg-dm-arrow { top: 27px; font-size: 12px; line-height: 16px; }
 .seg-dm--tip .seg-dm-cols { top: 44px; gap: 8px; }
 .seg-dm--tip .seg-dm-col { width: 116px; height: 48px; padding: 0; }
@@ -218,22 +227,6 @@
 .seg-dm--tip .seg-dm-th .seg-lt { flex-basis: 14px; width: 14px; height: 14px; border-radius: 4px; font-size: 0.55rem; }
 .seg-dm--tip .seg-dm-slot { margin-top: 4px; height: 28px; border-radius: 8px; border: 1px dashed rgba(203, 213, 225, 0.5); }
 .seg-dm--tip .seg-dm-fin { font-size: 12px; color: var(--white); }
-@keyframes seg-dmt-l {
-  0% { opacity: 0; transform: translate(0, 0) scale(1); background: rgba(255, 255, 255, 0.14); color: var(--white); border-radius: 8px 0 0 8px; }
-  3%, 14% { opacity: 1; transform: translate(0, 0) scale(1); background: rgba(255, 255, 255, 0.14); color: var(--white); border-radius: 8px 0 0 8px; }
-  24% { opacity: 1; transform: translate(0, 0) scale(1); background: var(--azure-100); color: var(--azure-700); border-radius: 8px 0 0 8px; }
-  34% { opacity: 1; transform: translate(-5px, 0) scale(1); background: var(--azure-100); color: var(--azure-700); border-radius: 8px; }
-  54% { opacity: 1; transform: translate(calc(-62px + 7ch), 64px) scale(0.85); background: var(--azure-100); color: var(--azure-700); border-radius: 8px; }
-  61%, 100% { opacity: 0; transform: translate(calc(-62px + 7ch), 64px) scale(0.85); background: var(--azure-100); color: var(--azure-700); border-radius: 8px; }
-}
-@keyframes seg-dmt-r {
-  0% { opacity: 0; transform: translate(0, 0) scale(1); background: rgba(255, 255, 255, 0.14); color: var(--white); border-radius: 0 8px 8px 0; }
-  3%, 14% { opacity: 1; transform: translate(0, 0) scale(1); background: rgba(255, 255, 255, 0.14); color: var(--white); border-radius: 0 8px 8px 0; }
-  24% { opacity: 1; transform: translate(0, 0) scale(1); background: #e4dcfb; color: #4c1d95; border-radius: 0 8px 8px 0; }
-  34% { opacity: 1; transform: translate(5px, 0) scale(1); background: #e4dcfb; color: #4c1d95; border-radius: 8px; }
-  54% { opacity: 1; transform: translate(calc(62px - 3.5ch), 64px) scale(0.85); background: #e4dcfb; color: #4c1d95; border-radius: 8px; }
-  61%, 100% { opacity: 0; transform: translate(calc(62px - 3.5ch), 64px) scale(0.85); background: #e4dcfb; color: #4c1d95; border-radius: 8px; }
-}
 
 /* ─── Dialog frame ─────────────────────────────────────── */
 /* A native modal <dialog>: the browser keeps focus inside and makes the page inert. */

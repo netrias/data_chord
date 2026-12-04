@@ -21,11 +21,12 @@ import {
   allFilled,
   applyBlockedReason,
   checkBody,
+  correctionIsExample,
+  exampleParts,
   examples,
   freeValues,
   hasResults,
   isStale,
-  letteredParts,
   newDraft,
   resultPart,
   resultRowId,
@@ -285,8 +286,8 @@ export const openSegmentDialog = (options) => {
     return `
       <div class="seg-cb" role="group" aria-label="Common data element for part ${LETTERS[index]}">
         <div class="seg-cb-list">
-          <div class="seg-cb-head"><span class="seg-lt seg-lt--${_letterClass(index)}" aria-hidden="true">${LETTERS[index]}</span><div class="dd-search"><input type="search" class="seg-cde-search" placeholder="Search…" aria-label="Search common data elements" autocomplete="off" value="${_esc(ui.query)}" /></div></div>
-          <div class="dd-list seg-cde-list" role="listbox" aria-label="Common data elements with permissible values"></div>
+          <div class="seg-cb-head"><span class="seg-lt seg-lt--${_letterClass(index)}" aria-hidden="true">${LETTERS[index]}</span><div class="dd-search"><input type="search" class="seg-cde-search" role="combobox" aria-expanded="true" aria-controls="${idPrefix}-cdes" aria-autocomplete="list" placeholder="Search…" aria-label="Search common data elements" autocomplete="off" value="${_esc(ui.query)}" /></div></div>
+          <div class="dd-list seg-cde-list" id="${idPrefix}-cdes" role="listbox" aria-label="Common data elements with permissible values"></div>
         </div>
         <div class="seg-cb-prev"></div>
       </div>
@@ -299,11 +300,12 @@ export const openSegmentDialog = (options) => {
     const order = browserOrder();
     const peek = peekKey(order);
     const index = ui.openSlot;
+    const optionIds = new Map(order.all.map((cde, position) => [cde.key, `${idPrefix}-cde${position}`]));
     const option = (cde, kind) => {
       const selected = draft.slots[index] === cde.key;
       const classes = ['dd-opt', kind, selected ? `is-sel seg-lc--${_letterClass(index)}` : '', !selected && cde.key === peek ? 'is-peek' : '']
         .filter(Boolean).join(' ');
-      return `<button type="button" class="${classes}" role="option" aria-selected="${selected}" data-seg="pick-cde" data-cde="${_esc(cde.key)}"><span class="dd-row"><span class="name">${_esc(cde.label)}</span>${selected ? '<span class="seg-dd-check" aria-hidden="true">✓</span>' : ''}</span>${cde.description ? `<span class="dd-desc">${_esc(cde.description)}</span>` : ''}</button>`;
+      return `<button type="button" tabindex="-1" id="${optionIds.get(cde.key)}" class="${classes}" role="option" aria-selected="${selected}" data-seg="pick-cde" data-cde="${_esc(cde.key)}"><span class="dd-row"><span class="name">${_esc(cde.label)}</span>${selected ? '<span class="seg-dd-check" aria-hidden="true">✓</span>' : ''}</span>${cde.description ? `<span class="dd-desc">${_esc(cde.description)}</span>` : ''}</button>`;
     };
     const section = (label, options, kind) => (options.length
       ? `<section class="dd-section"><div class="dd-section-label">${_esc(label)}</div>${options.map((cde) => option(cde, kind)).join('')}</section>`
@@ -311,7 +313,16 @@ export const openSegmentDialog = (options) => {
     list.innerHTML = order.all.length
       ? section('AI suggestions', order.ai, 'ai') + section('Common data elements with permissible values', order.rest, 'alt')
       : '<div class="dd-empty">No match</div>';
+    markActiveCde(peek);
     renderPvPreview(peek);
+  };
+
+  /** The search box points at the previewed CDE, so a screen reader announces it as the arrows move. */
+  const markActiveCde = (cdeKey) => {
+    const search = areaEl.querySelector('.seg-cde-search');
+    const option = cdeKey ? areaEl.querySelector(`[data-seg="pick-cde"][data-cde="${CSS.escape(cdeKey)}"]`) : null;
+    if (option) search?.setAttribute('aria-activedescendant', option.id);
+    else search?.removeAttribute('aria-activedescendant');
   };
 
   const renderPvPreview = (cdeKey) => {
@@ -345,6 +356,7 @@ export const openSegmentDialog = (options) => {
     areaEl.querySelectorAll('.seg-cde-list .dd-opt').forEach((el) => {
       el.classList.toggle('is-peek', /** @type {HTMLElement} */ (el).dataset.cde === cdeKey && !el.classList.contains('is-sel'));
     });
+    markActiveCde(cdeKey);
     renderPvPreview(cdeKey);
   };
 
@@ -404,14 +416,15 @@ export const openSegmentDialog = (options) => {
 
   const resultRowHtml = (sample, rowIndex, columns, fixing) => {
     const corrections = draft.corrections.get(sample.source_value);
+    const guides = correctionIsExample(draft, sample);
     const cells = draft.checkedSlots.map((cdeKey, index) => {
       const mine = corrections?.has(cdeKey) ?? false;
       const shown = mine ? corrections.get(cdeKey) : (resultPart(draft, sample, cdeKey) ?? '');
       return cellHtml(resultRowId(rowIndex), cdeKey, index, shown, mine, fixing);
     }).join('');
     return `
-      <div class="seg-row${ui.resultsArrived ? ' is-in' : ''}${corrections ? ' is-you' : ''}" role="row" style="grid-template-columns:${columns};animation-delay:${rowIndex * 120}ms">
-        <span class="seg-src" role="cell">${corrections ? '<span class="seg-you-dot" title="Guides the next check"></span>' : ''}<span class="seg-cut">${_esc(sample.source_value)}</span></span>
+      <div class="seg-row${ui.resultsArrived ? ' is-in' : ''}${guides ? ' is-you' : ''}" role="row" style="grid-template-columns:${columns};animation-delay:${rowIndex * 120}ms">
+        <span class="seg-src" role="cell">${guides ? '<span class="seg-you-dot" title="Guides the next check"></span>' : ''}<span class="seg-cut">${_esc(sample.source_value)}</span></span>
         <span class="seg-ind" aria-hidden="true">→</span>${cells}
       </div>
     `;
@@ -419,7 +432,7 @@ export const openSegmentDialog = (options) => {
 
   const addedRowHtml = (row, rowIndex, columns, fixing) => {
     const rowId = addedRowId(rowIndex);
-    const usable = row.value.trim() !== '' && Object.keys(letteredParts(draft, row.parts)).length > 0;
+    const usable = row.value.trim() !== '' && exampleParts(draft, row.parts) !== null;
     if (!fixing && !usable) return '';
     const source = fixing
       ? `${comboHtml(rowId, VALUE_FIELD, row.value, `Example ${rowIndex + 1} value`, true)}<button type="button" class="seg-icon-btn" data-seg="remove-example" data-index="${rowIndex}" aria-label="Remove example ${rowIndex + 1}">${CLOSE_ICON}</button>`
@@ -726,7 +739,9 @@ export const openSegmentDialog = (options) => {
       onEscape();
       return;
     }
-    if (ui.openSlot !== null) {
+    // In the CDE list, only the search box and the options take the arrows and Enter;
+    // Enter on Close or a slot's remove button keeps its own meaning.
+    if (ui.openSlot !== null && (target.classList.contains('seg-cde-search') || target.closest('[data-seg="pick-cde"]'))) {
       onBrowserKey(event);
       return;
     }

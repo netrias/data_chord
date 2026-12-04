@@ -85,17 +85,32 @@ export const letteredParts = (draft, partsByCde) => {
   return parts;
 };
 
+/**
+ * A row's parts as an example, or null when every part is blank.
+ * One rule for corrected and added rows: an example needs at least one part.
+ */
+export const exampleParts = (draft, partsByCde) => {
+  const parts = letteredParts(draft, partsByCde);
+  return Object.keys(parts).length ? parts : null;
+};
+
+/** The result row's corrections make it an example for the next check. */
+export const correctionIsExample = (draft, sample) => (
+  draft.corrections.has(sample.source_value) && exampleParts(draft, _correctedParts(draft, sample)) !== null
+);
+
 /** Corrected result rows and added rows, as the spec's examples. A later row for the same value wins. */
 export const examples = (draft) => {
   const byValue = new Map();
   for (const sample of draft.results ?? []) {
     if (!draft.corrections.has(sample.source_value)) continue;
-    byValue.set(sample.source_value, letteredParts(draft, _correctedParts(draft, sample)));
+    const parts = exampleParts(draft, _correctedParts(draft, sample));
+    if (parts) byValue.set(sample.source_value, parts);
   }
   for (const row of draft.added) {
     if (_isBlank(row.value)) continue;
-    const parts = letteredParts(draft, row.parts);
-    if (Object.keys(parts).length) byValue.set(row.value, parts);
+    const parts = exampleParts(draft, row.parts);
+    if (parts) byValue.set(row.value, parts);
   }
   return [...byValue].map(([sourceValue, parts]) => ({ source_value: sourceValue, parts }));
 };

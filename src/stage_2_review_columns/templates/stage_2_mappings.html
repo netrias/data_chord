@@ -53,6 +53,7 @@
             <div id="mappingRows"></div>
           </div>
           <div id="mappingEmptyState" class="mapping-empty hidden"></div>
+          {% if segmentation_enabled %}<p id="segmentError" class="stage-error hidden" role="alert"></p>{% endif %}
           <p id="harmonizeError" class="stage-error hidden" role="alert"></p>
         </div>
       </section>

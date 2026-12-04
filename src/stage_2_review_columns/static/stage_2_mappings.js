@@ -98,6 +98,7 @@ const emptyState = document.getElementById('mappingEmptyState');
 const harmonizeButton = document.getElementById('harmonizeButton');
 const harmonizeButtonText = harmonizeButton?.querySelector('.btn-3d-front');
 const harmonizeError = document.getElementById('harmonizeError');
+const segmentError = document.getElementById('segmentError');
 const takeoverEl = document.getElementById('takeover');
 const takeoverCardEl = document.getElementById('takeoverCard');
 const lockBanner = document.getElementById('mappingLockBanner');
@@ -786,18 +787,28 @@ const _runSegmentationCheck = async (colKey, body) => {
 
 const SEGMENT_OPEN_FAILED = 'We could not load this column\'s values. Please try again.';
 
+const _showSegmentError = (message = '') => {
+  if (!segmentError) return;
+  segmentError.textContent = message;
+  segmentError.classList.toggle('hidden', !message);
+};
+
 const _openSegmentation = async (colKey, trigger) => {
   // A second click while the column's values load must not open a second dialog.
   if (_isLocked() || state.segmentDialogOpening) return;
   const col = (state.payload?.columns ?? []).find((c) => _columnKey(c) === colKey);
   if (!col) return;
+  // Once the dialog is open it is modal, so the guard only has to cover the load.
   state.segmentDialogOpening = true;
-  if (harmonizeError?.textContent === SEGMENT_OPEN_FAILED) _showHarmonizeError();
-  await _ensureColumnDetail(colKey);
+  _showSegmentError();
+  try {
+    await _ensureColumnDetail(colKey);
+  } finally {
+    state.segmentDialogOpening = false;
+  }
   const detail = state.detailByColumn.get(colKey);
   if (!detail) {
-    state.segmentDialogOpening = false;
-    _showHarmonizeError(SEGMENT_OPEN_FAILED);
+    _showSegmentError(SEGMENT_OPEN_FAILED);
     return;
   }
   const values = (detail.profile?.distinct_values ?? []).map((item) => item.value);
@@ -822,7 +833,6 @@ const _openSegmentation = async (colKey, trigger) => {
       _afterSegmentationChange(colKey);
     },
     onClose: () => {
-      state.segmentDialogOpening = false;
       document.body.classList.remove('lock');
       trigger?.isConnected && trigger.focus();
     },
