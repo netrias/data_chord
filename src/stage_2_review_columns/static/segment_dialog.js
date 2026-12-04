@@ -22,10 +22,10 @@ import {
   applyBlockedReason,
   checkBody,
   correctionIsExample,
-  exampleParts,
   examples,
   freeValues,
   hasResults,
+  isAddedExample,
   isStale,
   newDraft,
   resultPart,
@@ -40,11 +40,11 @@ import {
   withoutAddedRow,
   withoutSlot,
 } from './segment_draft.js';
+import { createSegmentPvPreview } from './segment_pv_preview.js';
 
 const SAMPLE_COUNT = 3;
 const PICK_CLOSE_MS = 250;
 const EXAMPLE_LEAVE_MS = 350;
-const PV_PEEK_DELAY_MS = 120;
 const MAX_LIST_OPTIONS = 100;
 const CHECK_FAILED = 'The check did not finish. Please try again.';
 
@@ -144,10 +144,8 @@ export const openSegmentDialog = (options) => {
     // Results fade in once, when they arrive; later renders of the same results do not repeat it.
     resultsArrived: false,
   };
-  const pvsByCde = new Map();
-  const pvLoadFailed = new Set();
+  const pvPreview = createSegmentPvPreview(loadPvs, labelOf);
   let pickTimer = null;
-  let peekTimer = null;
   let closed = false;
 
   // A native modal dialog keeps focus inside and makes the page inert.
@@ -166,25 +164,6 @@ export const openSegmentDialog = (options) => {
   const sentEl = root.querySelector('.seg-sent');
   const areaEl = root.querySelector('.seg-area');
   const footEl = root.querySelector('.seg-foot');
-
-  /* ─── PVs: one cache per dialog ───────────────────────── */
-  // A failed load is kept as an empty list, so the dialog does not retry in a loop; reopening it retries.
-  const ensurePvs = (cdeKey) => {
-    if (pvsByCde.has(cdeKey)) return Promise.resolve(pvsByCde.get(cdeKey));
-    const pending = loadPvs(cdeKey).catch(() => {
-      pvLoadFailed.add(cdeKey);
-      return [];
-    }).then((pvs) => {
-      pvsByCde.set(cdeKey, pvs ?? []);
-      return pvsByCde.get(cdeKey);
-    });
-    pvsByCde.set(cdeKey, pending);
-    return pending;
-  };
-  const loadedPvs = (cdeKey) => {
-    const pvs = pvsByCde.get(cdeKey);
-    return Array.isArray(pvs) ? pvs : null;
-  };
 
   /* ─── Sentence ────────────────────────────────────────── */
   const slotHtml = (cdeKey, index) => {
@@ -328,26 +307,9 @@ export const openSegmentDialog = (options) => {
   const renderPvPreview = (cdeKey) => {
     const preview = areaEl.querySelector('.seg-cb-prev');
     if (!preview) return;
-    if (!cdeKey) {
-      preview.innerHTML = '';
-      return;
-    }
-    const pvs = loadedPvs(cdeKey);
-    let rows = '<div class="seg-pv-none">Loading…</div>';
-    if (pvLoadFailed.has(cdeKey)) rows = '<div class="seg-pv-none">The permissible values did not load.</div>';
-    else if (pvs) rows = pvs.map((pv) => `<div class="seg-pv-row">${_esc(pv)}</div>`).join('');
-    preview.innerHTML = `
-      <h3 class="seg-cb-title">${_esc(labelOf(cdeKey))}</h3>
-      <div class="seg-pv-sec">Permissible values</div>
-      <div class="seg-cb-pvs">${rows}</div>
-    `;
-    if (pvs) return;
-    clearTimeout(peekTimer);
-    peekTimer = setTimeout(() => {
-      void ensurePvs(cdeKey).then(() => {
-        if (ui.openSlot !== null && peekKey(browserOrder()) === cdeKey) renderPvPreview(cdeKey);
-      });
-    }, PV_PEEK_DELAY_MS);
+    pvPreview.render(preview, cdeKey, () => {
+      if (!closed && ui.openSlot !== null && peekKey(browserOrder()) === cdeKey) renderPvPreview(cdeKey);
+    });
   };
 
   const setPeek = (cdeKey) => {
@@ -432,7 +394,7 @@ export const openSegmentDialog = (options) => {
 
   const addedRowHtml = (row, rowIndex, columns, fixing) => {
     const rowId = addedRowId(rowIndex);
-    const usable = row.value.trim() !== '' && exampleParts(draft, row.parts) !== null;
+    const usable = isAddedExample(row);
     if (!fixing && !usable) return '';
     const source = fixing
       ? `${comboHtml(rowId, VALUE_FIELD, row.value, `Example ${rowIndex + 1} value`, true)}<button type="button" class="seg-icon-btn" data-seg="remove-example" data-index="${rowIndex}" aria-label="Remove example ${rowIndex + 1}">${CLOSE_ICON}</button>`
@@ -449,7 +411,7 @@ export const openSegmentDialog = (options) => {
   /* ─── Fix comboboxes ──────────────────────────────────── */
   const comboOptions = (rowId, field, query) => {
     if (field === VALUE_FIELD) return _rank(query, freeValues(draft, values, rowId), (value) => [value]);
-    return _rank(query, loadedPvs(field) ?? [], (value) => [value]);
+    return _rank(query, pvPreview.loaded(field) ?? [], (value) => [value]);
   };
 
   const renderComboList = (wrap) => {
@@ -461,8 +423,8 @@ export const openSegmentDialog = (options) => {
     input.removeAttribute('aria-activedescendant');
     wrap.classList.toggle('is-open', open);
     if (!open) return;
-    if (field !== VALUE_FIELD && !loadedPvs(field)) {
-      void ensurePvs(field).then(() => { if (wrap.isConnected) renderComboList(wrap); });
+    if (field !== VALUE_FIELD && !pvPreview.loaded(field)) {
+      void pvPreview.load(field).then(() => { if (wrap.isConnected) renderComboList(wrap); });
     }
     const listId = comboListId(row, field);
     const optionsHtml = comboOptions(row, field, input.value).slice(0, MAX_LIST_OPTIONS)
@@ -520,9 +482,14 @@ export const openSegmentDialog = (options) => {
     /** @type {HTMLElement | null} */ (root.querySelector(`[data-seg="toggle-slot"][data-index="${index}"]`))?.focus();
   };
 
+  const focusValue = () => {
+    /** @type {HTMLElement | null} */ (sentEl.querySelector('.seg-vchip'))?.focus();
+  };
+
   /* ─── Actions ─────────────────────────────────────────── */
   const closeLists = () => {
     clearTimeout(pickTimer);
+    pvPreview.cancel();
     Object.assign(ui, { openSlot: null, query: '', peek: null, valueOpen: false, valueQuery: '', activeCell: null });
   };
 
@@ -607,7 +574,7 @@ export const openSegmentDialog = (options) => {
     if (closed) return;
     closed = true;
     clearTimeout(pickTimer);
-    clearTimeout(peekTimer);
+    pvPreview.cancel();
     if (root.open) root.close();
     root.remove();
     onClose?.();
@@ -631,19 +598,20 @@ export const openSegmentDialog = (options) => {
       closeLists();
       ui.valueOpen = !wasOpen;
       render();
-      /** @type {HTMLElement | null} */ (sentEl.querySelector('.seg-value-search'))?.focus();
+      if (wasOpen) focusValue();
+      else /** @type {HTMLElement | null} */ (sentEl.querySelector('.seg-value-search'))?.focus();
     },
     'pick-value': (el) => {
       draft = withValue(draft, el.dataset.value);
       closeLists();
       render();
-      /** @type {HTMLElement | null} */ (sentEl.querySelector('.seg-vchip'))?.focus();
+      focusValue();
     },
     'pick-cde': (el) => pickCde(el.dataset.cde),
     check: () => { void check(); },
     'start-fix': () => {
       ui.fixing = true;
-      draft.checkedSlots.forEach((cdeKey) => { void ensurePvs(cdeKey); });
+      draft.checkedSlots.forEach((cdeKey) => { void pvPreview.load(cdeKey); });
       render();
     },
     'end-fix': () => {
@@ -763,6 +731,7 @@ export const openSegmentDialog = (options) => {
       closeLists();
       render();
       if (index !== null) focusSlot(index);
+      else focusValue();
       return;
     }
     close();

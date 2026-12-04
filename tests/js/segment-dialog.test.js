@@ -351,6 +351,22 @@ describe('Segmentation dialog', () => {
     assert.equal($('dialog.seg-dialog'), null);
   });
 
+  it('restores focus to the example value button when Escape closes its list', () => {
+    // Given an open example-value picker
+    const { element } = open();
+    click($('.seg-vchip'));
+    const search = $('.seg-value-search');
+    assert.equal(document.activeElement, search);
+
+    // When the curator closes the list with Escape
+    key(search, 'Escape');
+
+    // Then the dialog stays open and the button that opened the list gets focus
+    assert.equal(element.open, true);
+    assert.equal($('.seg-value-search'), null);
+    assert.equal(document.activeElement, $('.seg-vchip'));
+  });
+
   it('counts only the values the column has in the Check label', async () => {
     // Given a column with one value, and a column with none
     const first = open(null, { values: ['IIIA (AJCC 8)'] });

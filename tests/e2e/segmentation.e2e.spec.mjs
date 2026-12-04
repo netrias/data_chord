@@ -184,6 +184,20 @@ test('segmentation: split a column in Stage 2, review a derived cell, and downlo
   // Then: the saved plan still shows the segmentation.
   await expect(sourceRow.locator('.mapping-row-target')).toHaveText('2 new columns');
   await expect(children).toHaveCount(2);
+
+  // When the curator removes the last saved segmentation and confirms the mappings
+  await sourceRow.locator('[data-segment]').click();
+  await dialog.locator('[data-seg="remove"]').click();
+  const clearResponse = page.waitForResponse((response) => response.url().endsWith('/stage-2/choices'));
+  await clickHarmonize(page);
+
+  // Then the browser explicitly clears the segmentation and the saved plan has none
+  const cleared = await clearResponse;
+  expect(cleared.ok()).toBeTruthy();
+  expect(cleared.request().postDataJSON().segmentations).toEqual({});
+  const analysis = await page.request.get(`/stage-1/analysis/${fileId}`);
+  expect(analysis.ok()).toBeTruthy();
+  expect((await analysis.json()).segmentations).toEqual({});
 });
 
 test('segmentation: the Stage 2 page has no Segment button when the flag is off', async ({ page }) => {

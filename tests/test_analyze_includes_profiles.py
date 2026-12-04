@@ -102,7 +102,7 @@ def test_analyze_response_does_not_require_full_profiles() -> None:
     profile_payload = None
     assert profile_payload is None
 
-    # When
+    # When the analyze response is built without profile or segmentation data
     response = AnalyzeResponse(
         file_id=dataset_workflow_id_from_string("abcdef0123456789abcdef0123456789"),
         file_name="data.csv",
@@ -124,7 +124,7 @@ def test_analyze_response_does_not_require_full_profiles() -> None:
         cde_targets={},
     )
 
-    # Then
+    # Then the serialized response contains empty profile and segmentation maps
     assert response.model_dump(mode="json") == {
         "file_id": "abcdef0123456789abcdef0123456789",
         "file_name": "data.csv",

@@ -1496,8 +1496,8 @@ const _submitHarmonize = async () => {
     manual_overrides: overrides,
     column_renames: columnRenames,
   };
-  // Every save carries the segmentations, so a re-save never drops them.
-  if (state.segmentations.size) choicesBody.segmentations = Object.fromEntries(state.segmentations);
+  // Omit when disabled. An enabled curator can explicitly clear the map.
+  if (segmentationEnabled) choicesBody.segmentations = Object.fromEntries(state.segmentations);
 
   let job;
   try {
@@ -1622,7 +1622,7 @@ const _init = async () => {
   state.renameTargets = new Map(
     Object.entries(payload.column_renames ?? {}).filter(([, value]) => typeof value === 'string')
   );
-  // With the flag off, saved segmentations are ignored, so a submit does not send them.
+  // With the flag off, leave saved segmentations on the server.
   state.segmentations = new Map(segmentationEnabled ? Object.entries(payload.segmentations ?? {}) : []);
   state.segmentationValues = new Map(segmentationEnabled ? Object.entries(payload.segmentation_values ?? {}) : []);
   _renderLockBanner();

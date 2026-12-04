@@ -119,15 +119,15 @@ describe('Segmentation draft', () => {
   });
 
   it('keeps restored examples when Edit is checked with different samples', () => {
-    // Given a saved segmentation with examples for "iv" and "I (AJCC 6)"
+    // Given a saved segmentation with custom output names and an explicitly empty example
     const existing = {
       spec: {
         parts: [
-          { letter: 'A', cde_key: 'stage', output_name: 'Stage' },
-          { letter: 'B', cde_key: 'system', output_name: 'System' },
+          { letter: 'A', cde_key: 'stage', output_name: 'Clinical Stage' },
+          { letter: 'B', cde_key: 'system', output_name: 'AJCC Edition' },
         ],
         examples: [
-          { source_value: 'iv', parts: { A: 'IV' } },
+          { source_value: 'iv', parts: {} },
           { source_value: 'I (AJCC 6)', parts: { A: 'I', B: 'AJCC 6th edition' } },
         ],
       },
@@ -139,14 +139,15 @@ describe('Segmentation draft', () => {
     const first = checked(draft, FIRST_SAMPLES);
     const second = checked(first, LATER_SAMPLES);
 
-    // Then every check and the final spec keep both examples
+    // Then checks and saving preserve the custom names and both examples
     const expected = [
-      { source_value: 'iv', parts: { A: 'IV' } },
+      { source_value: 'iv', parts: {} },
       { source_value: 'I (AJCC 6)', parts: { A: 'I', B: 'AJCC 6th edition' } },
     ];
     assert.deepEqual(examples(draft), expected);
     assert.deepEqual(new Set(examples(first).map(JSON.stringify)), new Set(expected.map(JSON.stringify)));
     assert.deepEqual(new Set(examples(second).map(JSON.stringify)), new Set(expected.map(JSON.stringify)));
+    assert.deepEqual(checkBody(draft, labelOf).parts, existing.spec.parts);
     assert.deepEqual(specParts(second, labelOf), existing.spec.parts);
   });
 
@@ -179,7 +180,7 @@ describe('Segmentation draft', () => {
     assert.deepEqual(forFirst, ['IIB (AJCC 8)', 'I (AJCC 6)']);
   });
 
-  it('treats an all-blank correction like an all-blank added row, before and after it leaves the sample', () => {
+  it('preserves an explicit correction to no parts when it leaves the sample', () => {
     // Given a correction that blanks the only part the segmenter found for "iv"
     const draft = withCell(checked(filledDraft(), FIRST_SAMPLES), 'r2', 'stage', '');
     const ivSample = FIRST_SAMPLES[2];
@@ -187,12 +188,26 @@ describe('Segmentation draft', () => {
     // When the next check does not sample "iv"
     const rechecked = checked(draft, LATER_SAMPLES);
 
-    // Then the row is kept in the draft, but under the one rule (an example needs a part) it is never sent
-    assert.equal(correctionIsExample(draft, ivSample), false);
-    assert.deepEqual(examples(draft), []);
+    // Then the correction is sent as an empty example before and after the new check
+    assert.equal(correctionIsExample(draft, ivSample), true);
+    const expected = [{ source_value: 'iv', parts: {} }];
+    assert.deepEqual(examples(draft), expected);
     assert.deepEqual(rechecked.added.map((row) => [row.value, Object.fromEntries(row.parts)]), [
       ['iv', { stage: '', system: '' }],
     ]);
+    assert.deepEqual(examples(rechecked), expected);
+  });
+
+  it('does not promote an untouched added row when the next check samples it', () => {
+    // Given an example row where the curator only chose a source value
+    const draft = withCell(withAddedRow(checked(filledDraft(), FIRST_SAMPLES)), 'a0', '__value__', 'IIB (AJCC 8)');
+
+    // When a new check samples that value
+    const rechecked = checked(draft, LATER_SAMPLES);
+
+    // Then its result stays a sample with no curator correction
     assert.deepEqual(examples(rechecked), []);
+    assert.deepEqual(rechecked.added, []);
+    assert.equal(correctionIsExample(rechecked, LATER_SAMPLES[0]), false);
   });
 });

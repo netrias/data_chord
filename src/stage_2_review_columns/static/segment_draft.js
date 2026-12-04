@@ -28,16 +28,21 @@ const _isBlank = (value) => String(value ?? '').trim() === '';
  */
 export const newDraft = (existing, values) => {
   if (!existing) {
-    return { slots: [null, null], value: values[0] ?? '', corrections: new Map(), added: [], results: null, checkedSlots: null };
+    return {
+      slots: [null, null], outputNames: new Map(), value: values[0] ?? '',
+      corrections: new Map(), added: [], results: null, checkedSlots: null,
+    };
   }
-  const cdeByLetter = new Map(existing.spec.parts.map((part) => [part.letter, part.cde_key]));
+  const parts = existing.spec.parts;
   return {
-    slots: existing.spec.parts.map((part) => part.cde_key),
+    slots: parts.map((part) => part.cde_key),
+    outputNames: new Map(parts.map((part) => [part.cde_key, part.output_name])),
     value: existing.preferredValue ?? values[0] ?? '',
     corrections: new Map(),
     added: (existing.spec.examples ?? []).map((example) => ({
       value: example.source_value,
-      parts: new Map(Object.entries(example.parts ?? {}).map(([letter, value]) => [cdeByLetter.get(letter), value])),
+      // Restored blanks are explicit corrections, even when every part is missing.
+      parts: new Map(parts.map((part) => [part.cde_key, example.parts?.[part.letter] ?? ''])),
     })),
     results: null,
     checkedSlots: null,
@@ -58,7 +63,7 @@ export const resultPart = (draft, sample, cdeKey) => {
 };
 
 export const specParts = (draft, labelOf) => draft.slots.map((cdeKey, index) => ({
-  letter: LETTERS[index], cde_key: cdeKey, output_name: labelOf(cdeKey).trim(),
+  letter: LETTERS[index], cde_key: cdeKey, output_name: draft.outputNames.get(cdeKey) ?? labelOf(cdeKey).trim(),
 }));
 
 /** Output names follow the save path's rule (`clean_output_name`): trimmed, and different for each part. */
@@ -85,32 +90,22 @@ export const letteredParts = (draft, partsByCde) => {
   return parts;
 };
 
-/**
- * A row's parts as an example, or null when every part is blank.
- * One rule for corrected and added rows: an example needs at least one part.
- */
-export const exampleParts = (draft, partsByCde) => {
-  const parts = letteredParts(draft, partsByCde);
-  return Object.keys(parts).length ? parts : null;
-};
+/** A source value alone leaves a newly added example untouched. */
+export const isAddedExample = (row) => !_isBlank(row.value) && row.parts.size > 0;
 
-/** The result row's corrections make it an example for the next check. */
-export const correctionIsExample = (draft, sample) => (
-  draft.corrections.has(sample.source_value) && exampleParts(draft, _correctedParts(draft, sample)) !== null
-);
+/** An explicit correction guides the next check, including a correction to no parts. */
+export const correctionIsExample = (draft, sample) => draft.corrections.has(sample.source_value);
 
 /** Corrected result rows and added rows, as the spec's examples. A later row for the same value wins. */
 export const examples = (draft) => {
   const byValue = new Map();
   for (const sample of draft.results ?? []) {
-    if (!draft.corrections.has(sample.source_value)) continue;
-    const parts = exampleParts(draft, _correctedParts(draft, sample));
-    if (parts) byValue.set(sample.source_value, parts);
+    if (correctionIsExample(draft, sample)) {
+      byValue.set(sample.source_value, letteredParts(draft, _correctedParts(draft, sample)));
+    }
   }
   for (const row of draft.added) {
-    if (_isBlank(row.value)) continue;
-    const parts = exampleParts(draft, row.parts);
-    if (parts) byValue.set(row.value, parts);
+    if (isAddedExample(row)) byValue.set(row.value, letteredParts(draft, row.parts));
   }
   return [...byValue].map(([sourceValue, parts]) => ({ source_value: sourceValue, parts }));
 };
@@ -135,7 +130,7 @@ export const withResults = (draft, samples, checkedSlots) => {
   const keptCorrections = [...draft.corrections].filter(([value]) => sampled.has(value));
   const rows = [...draft.added, ...unsampledCorrections];
   const corrections = new Map(keptCorrections);
-  for (const row of rows.filter((added) => sampled.has(added.value))) {
+  for (const row of rows.filter((added) => sampled.has(added.value) && isAddedExample(added))) {
     corrections.set(row.value, new Map(checkedSlots.map((cdeKey) => [cdeKey, row.parts.get(cdeKey) ?? ''])));
   }
   return {
