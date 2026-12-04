@@ -114,10 +114,19 @@ test('segmentation: split a column in Stage 2, review a derived cell, and downlo
   await expect(dialog.locator('[data-seg="remove"]')).toBeVisible();
   await dialog.locator('[aria-label="Close"]').click();
 
-  // When: the curator harmonizes and reviews.
-  const choicesRequest = page.waitForRequest((request) => request.url().endsWith('/stage-2/choices'));
-  await clickHarmonize(page);
-  const saved = (await choicesRequest).postDataJSON();
+  // When the curator saves the segmentation and starting harmonization fails once
+  await page.route('**/stage-3/harmonize', (route) => route.fulfill({
+    status: 503,
+    json: { detail: 'Harmonization is temporarily unavailable.' },
+  }), { times: 1 });
+  const choicesResponse = page.waitForResponse((response) => response.url().endsWith('/stage-2/choices'));
+  await page.locator('#harmonizeButton').click();
+  const savedResponse = await choicesResponse;
+  await expect(page.locator('#harmonizeError')).toContainText('Harmonization is temporarily unavailable.');
+
+  // Then the segmentation was confirmed even though the job could not start
+  expect(savedResponse.ok()).toBeTruthy();
+  const saved = savedResponse.request().postDataJSON();
   expect(saved.segmentations).toEqual({
     col_0001: {
       parts: [
@@ -129,6 +138,18 @@ test('segmentation: split a column in Stage 2, review a derived cell, and downlo
         { source_value: 'IIB (AJCC 8)', parts: { A: 'IIB', B: 'AJCC 8th edition' } },
       ],
     },
+  });
+
+  // When the curator retries without editing the segmentation
+  const retryChoices = page.waitForRequest((request) => request.url().endsWith('/stage-2/choices'));
+  await clickHarmonize(page);
+
+  // Then the retry uses the confirmed revision and leaves its segmentation alone
+  expect((await retryChoices).postDataJSON()).toEqual({
+    file_id: fileId,
+    plan_version: (await savedResponse.json()).plan_version,
+    manual_overrides: saved.manual_overrides,
+    column_renames: saved.column_renames,
   });
   await expect(page.locator('#reviewButton')).toBeEnabled({ timeout: 15_000 });
   const rowsResponse = page.waitForResponse((response) => response.url().endsWith('/stage-4/rows') && response.ok());

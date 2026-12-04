@@ -1499,9 +1499,8 @@ const _submitHarmonize = async () => {
     column_renames: columnRenames,
   };
   // Send a segmentation update only after a curator changes it, including clearing the last split.
-  if (segmentationEnabled && state.payload.segmentation_draft) {
-    choicesBody.segmentations = state.payload.segmentation_draft.segmentations;
-  }
+  const segmentationDraft = segmentationEnabled ? state.payload.segmentation_draft : null;
+  if (segmentationDraft) choicesBody.segmentations = segmentationDraft.segmentations;
 
   let job;
   try {
@@ -1516,6 +1515,11 @@ const _submitHarmonize = async () => {
       throw new Error(choicesResult.detail || 'Unable to save mapping choices. Please try again.');
     }
     state.payload.plan_version = choicesResult.plan_version;
+    if (segmentationDraft) {
+      state.payload.segmentations = segmentationDraft.segmentations;
+      state.payload.segmentation_values = segmentationDraft.preferred_values;
+      if (state.payload.segmentation_draft === segmentationDraft) delete state.payload.segmentation_draft;
+    }
     _savePayloadToStorage(state.payload);
     const response = await fetch(harmonizeEndpoint, {
       method: 'POST',
@@ -1632,7 +1636,7 @@ const _init = async () => {
   if (segmentationEnabled) {
     const draft = payload.segmentation_draft;
     state.segmentations = new Map(Object.entries(draft?.segmentations ?? payload.segmentations ?? {}));
-    state.segmentationValues = new Map(Object.entries(draft?.preferred_values ?? {}));
+    state.segmentationValues = new Map(Object.entries(draft?.preferred_values ?? payload.segmentation_values ?? {}));
   }
   _renderLockBanner();
   renderFilterTrigger();
