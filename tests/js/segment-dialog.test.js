@@ -33,6 +33,9 @@ const $$ = (selector) => [...document.querySelectorAll(selector)];
 const click = (element) => {
   element.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
 };
+const key = (element, name) => {
+  element.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: name, bubbles: true }));
+};
 const type = (element, value) => {
   element.dispatchEvent(new dom.window.FocusEvent('focusin', { bubbles: true }));
   element.value = value;
@@ -57,7 +60,7 @@ const runCheck = async (body) => {
   return { samples };
 };
 
-const open = (existing = null) => openSegmentDialog({
+const open = (existing = null, overrides = {}) => openSegmentDialog({
   column: { key: 'col_0001', label: 'tumor_stage' },
   values: VALUES,
   cdes: CDES,
@@ -68,6 +71,7 @@ const open = (existing = null) => openSegmentDialog({
   onApply: (result) => { applied = result; },
   onRemove: () => {},
   reducedMotion: true,
+  ...overrides,
 });
 
 const pick = async (letter, cdeKey) => {
@@ -88,6 +92,12 @@ describe('Segmentation dialog', () => {
     globalThis.window = dom.window;
     globalThis.document = dom.window.document;
     globalThis.CSS = { escape: (value) => value };
+    // JSDOM has no modal dialog; record the call so tests can see the dialog opened as a modal.
+    dom.window.HTMLDialogElement.prototype.showModal = function showModal() {
+      this.setAttribute('open', '');
+      this.dataset.modal = 'true';
+    };
+    dom.window.HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
     checkRequests = [];
     applied = null;
   });
@@ -159,7 +169,10 @@ describe('Segmentation dialog', () => {
     assert.equal($('.seg-stale'), null);
     assert.equal(checkButton().textContent, 'Check again');
     assert.deepEqual(checkRequests[0], {
-      parts: [{ letter: 'A', cde_key: 'clinical_tumor_stage' }, { letter: 'B', cde_key: 'staging_system' }],
+      parts: [
+        { letter: 'A', cde_key: 'clinical_tumor_stage', output_name: 'clinical_tumor_stage' },
+        { letter: 'B', cde_key: 'staging_system', output_name: 'staging_system' },
+      ],
       examples: [],
       preferred_value: 'IIIA (AJCC 8)',
     });
@@ -317,5 +330,126 @@ describe('Segmentation dialog', () => {
     assert.equal($$('[data-seg="toggle-slot"]').length, 6);
     assert.equal($$('[data-seg="remove-slot"]').length, 6);
     assert.equal($('[data-seg="add-slot"]'), null);
+  });
+
+  it('opens as a modal dialog that a backdrop click does not close', () => {
+    // Given an open dialog
+    const { element } = open();
+    assert.equal(element.tagName, 'DIALOG');
+    assert.equal(element.dataset.modal, 'true');
+
+    // When the curator clicks the backdrop, which targets the dialog itself
+    click(element);
+
+    // Then the dialog stays open
+    assert.equal($('dialog.seg-dialog')?.hasAttribute('open'), true);
+
+    // When the curator presses Escape with no list open
+    key(element, 'Escape');
+
+    // Then the dialog closes
+    assert.equal($('dialog.seg-dialog'), null);
+  });
+
+  it('counts only the values the column has in the Check label', async () => {
+    // Given a column with one value, and a column with none
+    const first = open(null, { values: ['IIIA (AJCC 8)'] });
+    await pick('A', 'clinical_tumor_stage');
+    await pick('B', 'staging_system');
+    const oneValue = [checkButton().textContent, checkButton().disabled];
+    first.close();
+    open(null, { values: [] });
+    await pick('A', 'clinical_tumor_stage');
+    await pick('B', 'staging_system');
+
+    // When the labels are read
+    const noValues = [checkButton().textContent, checkButton().disabled, checkButton().title];
+
+    // Then one value says "1 value", and no values blocks Check with the reason
+    assert.deepEqual(oneValue, ['Check 1 value', false]);
+    assert.deepEqual(noValues, ['Check 0 values', true, 'This column has no values to check']);
+  });
+
+  it('shows an error when the check fails during the intro, and keeps the draft', async () => {
+    // Given a filled draft with motion on and a check that fails at once
+    let calls = 0;
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    open(null, {
+      reducedMotion: false,
+      runCheck: () => { calls += 1; return Promise.reject(new Error('down')); },
+    });
+    await pick('A', 'clinical_tumor_stage');
+    await pick('B', 'staging_system');
+
+    // When the curator checks, and the intro fade finishes
+    click(checkButton());
+    await sleep(450);
+    process.off('unhandledRejection', onUnhandled);
+
+    // Then there is one call, no unhandled rejection, an error, and Check is offered again
+    assert.equal(calls, 1);
+    assert.deepEqual(unhandled, []);
+    assert.equal($('.seg-error').textContent, 'The check did not finish. Please try again.');
+    assert.equal(checkButton().disabled, false);
+    assert.equal(slot('A').getAttribute('aria-label'), 'Part A: clinical_tumor_stage');
+  });
+
+  it('moves through a fix list with the arrow keys and picks with Enter', async () => {
+    // Given a checked draft in fix mode, with "AJCC" typed in the first row's System cell
+    open();
+    await pick('A', 'clinical_tumor_stage');
+    await pick('B', 'staging_system');
+    await runAndWait();
+    click($('[data-seg="start-fix"]'));
+    await sleep(0);
+    const input = $('.seg-fix-wrap[data-row="r0"][data-field="staging_system"] input');
+    type(input, 'AJCC');
+    const listId = input.getAttribute('aria-controls');
+    assert.equal(document.getElementById(listId).getAttribute('role'), 'listbox');
+
+    // When the curator presses ArrowDown twice, then Enter
+    key(input, 'ArrowDown');
+    key(input, 'ArrowDown');
+    const active = input.getAttribute('aria-activedescendant');
+    key(input, 'Enter');
+
+    // Then the second option was active, Enter put it in the cell, and the list closed
+    assert.equal(active, `${listId}-1`);
+    assert.equal(input.value, 'AJCC 8th edition');
+    assert.equal(document.getElementById(listId), null);
+    click($('[data-seg="apply"]'));
+    assert.deepEqual(applied.spec.examples, [{ source_value: 'IIIA (AJCC 8)', parts: { A: 'IIIA', B: 'AJCC 8th edition' } }]);
+  });
+
+  it('adds an example row from the + Example button', async () => {
+    // Given a checked draft in fix mode
+    open();
+    await pick('A', 'clinical_tumor_stage');
+    await pick('B', 'staging_system');
+    await runAndWait();
+    click($('[data-seg="start-fix"]'));
+
+    // When the curator adds an example
+    click($('[data-seg="add-example"]'));
+
+    // Then the new row's value list offers only the value that is not sampled
+    const options = $$('.seg-fix-wrap[data-row="a0"][data-field="__value__"] [data-seg="pick-option"]');
+    assert.deepEqual(options.map((el) => el.textContent), ['IIB (AJCC 8)']);
+  });
+
+  it('shows a failed PV load once and does not retry it in a loop', async () => {
+    // Given PVs that fail to load
+    let loads = 0;
+    open(null, { loadPvs: () => { loads += 1; return Promise.reject(new Error('down')); } });
+
+    // When the curator opens slot A and the preview waits for the first CDE
+    click(slot('A'));
+    await sleep(PICK_WAIT_MS * 2);
+
+    // Then the preview says the values did not load, after one request
+    assert.equal($('.seg-cb-pvs').textContent.trim(), 'The permissible values did not load.');
+    assert.equal(loads, 1);
   });
 });

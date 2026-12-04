@@ -22,7 +22,7 @@ import {
 } from '/assets/shared/storage-keys.js';
 import { prepareSearchCandidate, scoreSearch } from '/assets/shared/fuzzy-search.js';
 import { escapeHtml } from '/assets/shared/html.js';
-import { openSegmentDialog, splitDemoHtml } from './segment_dialog.js';
+import { SPLIT_ICON_SVG, openSegmentDialog, splitDemoHtml } from './segment_dialog.js';
 
 /* ─── Configuration ──────────────────────────────────────── */
 const config = window.stageTwoConfig ?? {};
@@ -34,6 +34,7 @@ const stageThreeUrl = config.stageThreeUrl ?? '/stage-3';
 const choicesEndpoint = config.choicesEndpoint ?? '/stage-2/choices';
 const harmonizeEndpoint = config.harmonizeEndpoint ?? '/stage-3/harmonize';
 const columnDetailBase = config.columnDetailBase ?? '/stage-2/column-detail';
+const permissibleValuesBase = config.permissibleValuesBase ?? '/stage-2/permissible-values';
 const analysisStateBase = config.analysisStateBase ?? '/stage-1/analysis';
 const segmentationEnabled = config.segmentationEnabled === true;
 const segmentationCheckEndpoint = config.segmentationCheckEndpoint ?? '/stage-2/segmentation/check';
@@ -132,7 +133,7 @@ const state = {
   segmentations: new Map(),
   // Source column key -> the value the dialog's sentence showed. Browser-only.
   segmentationValues: new Map(),
-  pvsByCde: new Map(),
+  segmentDialogOpening: false,
   justSegmented: null,
 };
 
@@ -718,15 +719,15 @@ const _rowHtml = (col) => {
 };
 
 /* ─── Segmentation (rows and dialog) ─────────────────────── */
-const SPLIT_ICON_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8h5"/><path d="M6.5 8l4.5-4h3"/><path d="M6.5 8l4.5 4h3"/><path d="M12.5 2.5l1.5 1.5-1.5 1.5"/><path d="M12.5 10.5l1.5 1.5-1.5 1.5"/></svg>';
 
 const _segmentCellHtml = (colKey) => {
   if (!segmentationEnabled) return '';
   const done = _isSegmented(colKey);
-  const tip = done ? '' : `<div class="seg-tip" role="tooltip">${splitDemoHtml('tip')}<p class="seg-tip-cap">Split one column into several.</p></div>`;
+  const tipId = `seg-tip-${colKey}`;
+  const tip = done ? '' : `<div class="seg-tip" id="${_escHtml(tipId)}" role="tooltip">${splitDemoHtml('tip')}<p class="seg-tip-cap">Split one column into several.</p></div>`;
   return `
     <div class="seg-cell-btn">
-      <button type="button" class="seg-row-btn${done ? ' is-done' : ''}" data-segment="${_escHtml(colKey)}" ${_isLocked() ? 'disabled' : ''}>${SPLIT_ICON_SVG}<span>${done ? 'Edit' : 'Segment'}</span></button>
+      <button type="button" class="seg-row-btn${done ? ' is-done' : ''}" data-segment="${_escHtml(colKey)}"${done ? '' : ` aria-describedby="${_escHtml(tipId)}"`} ${_isLocked() ? 'disabled' : ''}>${SPLIT_ICON_SVG}<span>${done ? 'Edit' : 'Segment'}</span></button>
       ${tip}
     </div>
   `;
@@ -766,15 +767,11 @@ const _pvCdes = () => cdeCatalog
   .filter((cde) => cde.type === 'pv')
   .map((cde) => ({ key: cde.key, label: cde.label, description: cde.description }));
 
-const _loadPvs = async (colKey, cdeKey) => {
-  if (state.pvsByCde.has(cdeKey)) return state.pvsByCde.get(cdeKey);
-  const url = new URL(`${columnDetailBase}/${encodeURIComponent(state.payload.file_id)}/${encodeURIComponent(colKey)}`, window.location.origin);
-  url.searchParams.set('selected_cde_key', cdeKey);
-  const response = await fetch(url.toString());
-  if (!response.ok) throw new Error(`column-detail ${response.status}`);
-  const pvs = (await response.json()).selected_pvs ?? [];
-  state.pvsByCde.set(cdeKey, pvs);
-  return pvs;
+const _loadPvs = async (cdeKey) => {
+  const url = `${permissibleValuesBase}/${encodeURIComponent(state.payload.file_id)}/${encodeURIComponent(cdeKey)}`;
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`permissible values ${response.status}`);
+  return (await response.json()).permissible_values;
 };
 
 const _runSegmentationCheck = async (colKey, body) => {
@@ -787,12 +784,23 @@ const _runSegmentationCheck = async (colKey, body) => {
   return response.json();
 };
 
+const SEGMENT_OPEN_FAILED = 'We could not load this column\'s values. Please try again.';
+
 const _openSegmentation = async (colKey, trigger) => {
-  if (_isLocked()) return;
+  // A second click while the column's values load must not open a second dialog.
+  if (_isLocked() || state.segmentDialogOpening) return;
   const col = (state.payload?.columns ?? []).find((c) => _columnKey(c) === colKey);
   if (!col) return;
+  state.segmentDialogOpening = true;
+  if (harmonizeError?.textContent === SEGMENT_OPEN_FAILED) _showHarmonizeError();
   await _ensureColumnDetail(colKey);
-  const values = (state.detailByColumn.get(colKey)?.profile?.distinct_values ?? []).map((item) => item.value);
+  const detail = state.detailByColumn.get(colKey);
+  if (!detail) {
+    state.segmentDialogOpening = false;
+    _showHarmonizeError(SEGMENT_OPEN_FAILED);
+    return;
+  }
+  const values = (detail.profile?.distinct_values ?? []).map((item) => item.value);
   const spec = state.segmentations.get(colKey);
   openSegmentDialog({
     column: { key: colKey, label: _columnLabel(col) },
@@ -800,7 +808,7 @@ const _openSegmentation = async (colKey, trigger) => {
     cdes: _pvCdes(),
     aiKeys: _aiCdeKeys(col),
     existing: spec ? { spec, preferredValue: state.segmentationValues.get(colKey) ?? null } : null,
-    loadPvs: (cdeKey) => _loadPvs(colKey, cdeKey),
+    loadPvs: _loadPvs,
     runCheck: (body) => _runSegmentationCheck(colKey, body),
     onApply: ({ spec: applied, preferredValue }) => {
       state.segmentations.set(colKey, applied);
@@ -814,6 +822,7 @@ const _openSegmentation = async (colKey, trigger) => {
       _afterSegmentationChange(colKey);
     },
     onClose: () => {
+      state.segmentDialogOpening = false;
       document.body.classList.remove('lock');
       trigger?.isConnected && trigger.focus();
     },
@@ -1603,8 +1612,9 @@ const _init = async () => {
   state.renameTargets = new Map(
     Object.entries(payload.column_renames ?? {}).filter(([, value]) => typeof value === 'string')
   );
-  state.segmentations = new Map(Object.entries(payload.segmentations ?? {}));
-  state.segmentationValues = new Map(Object.entries(payload.segmentation_values ?? {}));
+  // With the flag off, saved segmentations are ignored, so a submit does not send them.
+  state.segmentations = new Map(segmentationEnabled ? Object.entries(payload.segmentations ?? {}) : []);
+  state.segmentationValues = new Map(segmentationEnabled ? Object.entries(payload.segmentation_values ?? {}) : []);
   _renderLockBanner();
   renderFilterTrigger();
   renderRows();
