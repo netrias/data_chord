@@ -36,6 +36,7 @@ from src.domain.segmentation import (
 from src.domain.workflow_state import ConfirmedMappingChoices, WorkflowState, WorkflowStateSchemaError
 from src.integrations.fake_segmenter import FakeSegmenter
 from src.persistence.segmented_dataset_store import read_segmented_dataset, write_segmented_dataset
+from src.settings import ConfigurationError, RuntimeProfile, _validate_segmentation
 
 _FILE_ID = "abcdef0123456789abcdef0123456789"
 _SOURCE = column_key_from_string("col_0001")
@@ -370,3 +371,38 @@ def test_effective_choices_skip_the_source_and_add_each_derived_column() -> None
     derived_a, derived_b = ColumnKey("col_0001~a"), ColumnKey("col_0001~b")
     assert overrides == {_SOURCE: None, derived_a: "tumor_stage", derived_b: "staging_system"}
     assert renames == {ColumnKey("col_0000"): "ID", derived_a: "Stage", derived_b: "System"}
+
+
+@pytest.mark.parametrize(
+    ("flag", "profile", "dev_mode"),
+    [
+        ("true", RuntimeProfile.PORTABLE, "false"),
+        ("true", RuntimeProfile.HOSTED, "true"),
+        ("false", RuntimeProfile.HOSTED, "false"),
+    ],
+    ids=["portable", "hosted-dev-mode", "flag-off"],
+)
+def test_segmentation_flag_is_accepted_where_the_fake_segmenter_is_safe(
+    monkeypatch: pytest.MonkeyPatch, flag: str, profile: RuntimeProfile, dev_mode: str,
+) -> None:
+    # Given the flag, profile, and DEV_MODE
+    monkeypatch.setenv("DATA_CHORD_SEGMENTATION_ENABLED", flag)
+    monkeypatch.setenv("DEV_MODE", dev_mode)
+
+    # When settings are validated
+    # Then they are accepted
+    _validate_segmentation(profile)
+
+
+@pytest.mark.parametrize(("flag", "match"), [("true", "portable profile or DEV_MODE"), ("yes", "true or false")])
+def test_segmentation_flag_is_rejected_in_hosted_without_dev_mode(
+    monkeypatch: pytest.MonkeyPatch, flag: str, match: str,
+) -> None:
+    # Given the hosted profile without DEV_MODE, and an enabled or malformed flag
+    monkeypatch.setenv("DATA_CHORD_SEGMENTATION_ENABLED", flag)
+    monkeypatch.setenv("DEV_MODE", "false")
+
+    # When settings are validated
+    # Then startup fails with the violated rule
+    with pytest.raises(ConfigurationError, match=match):
+        _validate_segmentation(RuntimeProfile.HOSTED)
