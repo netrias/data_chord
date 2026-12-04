@@ -12,7 +12,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 from netrias_client import TabularDataset, TabularFormat, write_tabular
 from openpyxl import load_workbook
@@ -202,14 +202,15 @@ def _shift_reference(reference: str, home_sheet: str, segmented_sheet: str, shif
 def _shift_endpoint(
     reference: re.Match[str], side: str, default_sheet: str | None, segmented_sheet: str, shift: _ColumnShift,
 ) -> str:
+    original = cast(str, reference[side])  # The caller only supplies a matched endpoint.
     qualifier = reference[f"{side}_sheet"]
     sheet = _sheet_name(qualifier) if qualifier else default_sheet
     if sheet is None or sheet.casefold() != segmented_sheet.casefold():
-        return reference[side]
+        return original
     column = column_index_from_string(reference[f"{side}_column"])
     new_column = shift.new_column(column)
     if new_column == column:
-        return reference[side]
+        return original
     prefix = f"{qualifier}!" if qualifier else ""
     absolute = reference[f"{side}_absolute"]
     row = reference[f"{side}_row"] or ""
