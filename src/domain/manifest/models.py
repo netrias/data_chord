@@ -55,7 +55,7 @@ class ManifestPayload(TypedDict):
 class ManifestRow:
     """One unique source term from the harmonization parquet manifest.
 
-    `column_key` is the column identity. `column_id` is the output position used for ordering.
+    `column_key` is the column identity. `column_id` is the output position, not identity.
     """
 
     job_id: str

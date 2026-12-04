@@ -388,7 +388,8 @@ export async function showRowContextPopup({ term, columnKey, rowIndices, fileId,
         fetchController.signal,
       );
       if (closed || activeFetch !== fetchController) return;
-      const targetIndex = data.column_keys.indexOf(columnKey);
+      // An older server may omit column_keys during a deploy; then nothing is highlighted.
+      const targetIndex = (data.column_keys ?? []).indexOf(columnKey);
 
       // Build dialog structure
       dialog.innerHTML = _buildDialogHTML({

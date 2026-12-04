@@ -10,6 +10,7 @@ import pytest
 from httpx import AsyncClient
 
 import src.app.dependencies as dependencies
+from src.domain.columns import column_key_for_index
 from src.storage import UploadStorage, WorkflowFile
 from tests.conftest import (
     create_csv_content,
@@ -39,6 +40,7 @@ def _manifest_row(
 ) -> dict[str, object]:
     return {
         "job_id": "test-job",
+        "column_key": column_key_for_index(column_id),
         "column_id": column_id,
         "column_name": column_name,
         "to_harmonize": original,

@@ -19,6 +19,7 @@ from openpyxl import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 from starlette.datastructures import Headers
 
+from src.domain.columns import column_key_for_index
 from src.domain.dataset_workflow_ids import DatasetWorkflowId, dataset_workflow_id_from_value
 from src.storage import UploadConstraints, UploadStorage
 
@@ -379,14 +380,13 @@ def create_test_manifest_parquet(
     rows: list[dict[str, Any]],
 ) -> Path:
     """why: create a test manifest.parquet file using the canonical schema."""
-    from src.domain.columns import column_key_for_index
     from src.persistence.manifest_schema import get_manifest_schema
 
     schema = get_manifest_schema()
 
     arrays = {
         "job_id": [row.get("job_id", "test-job") for row in rows],
-        "column_key": [row.get("column_key") or column_key_for_index(row.get("column_id", 0)) for row in rows],
+        "column_key": [row["column_key"] for row in rows],
         "column_id": [row.get("column_id", 0) for row in rows],
         "column_name": [row.get("column_name", "") for row in rows],
         "to_harmonize": [row.get("to_harmonize", "") for row in rows],
@@ -443,7 +443,7 @@ def _seed_test_workflow_state(file_id: str, rows: list[dict[str, Any]]) -> bool:
     from netrias_client import read_tabular
 
     import src.app.dependencies as dependencies
-    from src.domain.columns import ColumnKey, column_key_for_index
+    from src.domain.columns import ColumnKey, column_key_from_string
     from src.domain.data_model_version_reference import DataModelVersionReference
     from src.domain.manifest import ColumnMappingManifest, ColumnMappingRecord
     from src.domain.workflow_state import WorkflowState
@@ -462,7 +462,7 @@ def _seed_test_workflow_state(file_id: str, rows: list[dict[str, Any]]) -> bool:
             column_name = row.get("column_name")
             if not isinstance(column_id, int) or not isinstance(column_name, str):
                 continue
-            column_key = column_key_for_index(column_id)
+            column_key = column_key_from_string(row["column_key"])
             cde_key = column_name if column_name in {"primary_diagnosis", "therapeutic_agents"} else f"cde_{column_id}"
             records[column_key] = ColumnMappingRecord(
                 column_key=column_key,
@@ -474,7 +474,7 @@ def _seed_test_workflow_state(file_id: str, rows: list[dict[str, Any]]) -> bool:
         if meta is not None:
             dataset = read_tabular(meta.saved_path, sheet_name=meta.selected_sheet)
             for column in dataset.columns:
-                column_key = column_key_for_index(column.index)
+                column_key = column_key_from_string(column.key)
                 if column_key in records:
                     continue
                 cde_key = (
@@ -650,9 +650,11 @@ def _build_manifest_row(
     headers: list[str],
 ) -> dict[str, Any]:
     """Build a single manifest row dict."""
+    column_id = headers.index(col_name) if col_name in headers else 0
     return {
         "job_id": f"test-job-{file_id}",
-        "column_id": headers.index(col_name) if col_name in headers else 0,
+        "column_key": column_key_for_index(column_id),
+        "column_id": column_id,
         "column_name": col_name,
         "to_harmonize": original_value,
         "top_harmonization": harmonized_value,
@@ -682,6 +684,7 @@ def create_manifest_for_file(
 
     # Group by (col_name, original_value) to match production manifest structure
     for col_name in columns_with_changes:
+        column_id = headers.index(col_name) if col_name in headers else 0
         grouped: dict[str, dict[str, Any]] = {}
         for row_idx, original_row in enumerate(original_rows):
             original_value = original_row.get(col_name, "")
@@ -690,7 +693,8 @@ def create_manifest_for_file(
             if original_value not in grouped:
                 grouped[original_value] = {
                     "job_id": f"test-job-{file_id}",
-                    "column_id": headers.index(col_name) if col_name in headers else 0,
+                    "column_key": column_key_for_index(column_id),
+                    "column_id": column_id,
                     "column_name": col_name,
                     "to_harmonize": original_value,
                     "top_harmonization": harmonized_value,
@@ -731,6 +735,7 @@ def create_manifest_with_manual_override(
     manifest_rows: list[dict[str, Any]] = [
         {
             "job_id": f"test-job-{file_id}",
+            "column_key": "col_0000",
             "column_id": 0,
             "column_name": col_name,
             "to_harmonize": original_value,

@@ -1254,6 +1254,7 @@ async def test_stage3_rerun_removes_decisions_from_the_previous_result(
                 manifest_path,
                 [{
                     "job_id": f"review-reset-{self.run_count}",
+                    "column_key": "col_0000",
                     "column_id": 0,
                     "column_name": "diagnosis",
                     "to_harmonize": "Lung",
@@ -1600,6 +1601,7 @@ async def test_stage3_applies_confirmed_column_renames_to_download(
                 [
                     {
                         "job_id": "job-renamed-download",
+                        "column_key": "col_0000",
                         "column_id": 0,
                         "column_name": "diagnosis",
                         "to_harmonize": "Lung",
@@ -1698,6 +1700,7 @@ async def test_stage3_column_renames_propagate_when_output_name_matches_existing
                 [
                     {
                         "job_id": "job-repeat-output-name",
+                        "column_key": "col_0000",
                         "column_id": 0,
                         "column_name": "diagnosis",
                         "to_harmonize": "Lung",

@@ -36,6 +36,7 @@ def _create_base_manifest(
     """Create immutable Stage 3 facts for a history test."""
     manifest_rows = [{
         "job_id": f"test-job-{file_id}",
+        "column_key": "col_0000",
         "column_id": 0,
         "column_name": "test_column",
         "to_harmonize": original_value,

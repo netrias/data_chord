@@ -197,6 +197,7 @@ class TestStage4RecommendationTypeContract:
             file_id,
             [{
                 "job_id": f"test-job-{file_id}",
+                "column_key": "col_0000",
                 "column_id": 0,
                 "column_name": "primary_diagnosis",
                 "to_harmonize": source_value,

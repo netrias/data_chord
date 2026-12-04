@@ -8,7 +8,7 @@ import pytest
 from httpx import AsyncClient
 
 import src.app.dependencies as dependencies
-from src.domain.columns import column_key_from_string
+from src.domain.columns import column_key_for_index, column_key_from_string
 from src.domain.manifest import ColumnMappingRecord
 from src.persistence.workflow_state_store import load_workflow_state, save_workflow_state
 from src.storage import UploadStorage, WorkflowFile
@@ -441,6 +441,7 @@ class TestRowsContract:
 
         def _manifest_row(column_id: int, name: str, value: str) -> dict[str, object]:
             return {
+                "column_key": column_key_for_index(column_id),
                 "column_id": column_id,
                 "column_name": name,
                 "to_harmonize": value,

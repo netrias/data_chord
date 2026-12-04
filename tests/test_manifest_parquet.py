@@ -8,13 +8,23 @@ from tempfile import TemporaryDirectory
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pytest
+from netrias_client import TabularColumn, TabularDataset, TabularFormat, dataset_from_rows, write_tabular
 
 from src.domain.columns import ColumnKey
-from src.domain.harmonization import MatchFidelity
-from src.domain.manifest import ManifestRow
+from src.domain.data_model_version_reference import DataModelVersionReference
+from src.domain.harmonization import HarmonizeStatus, MatchFidelity
+from src.domain.manifest import ColumnMappingManifest, ManifestRow
+from src.integrations import harmonize
+from src.integrations.harmonize import (
+    FileHarmonizationService,
+    TermHarmonizationRequest,
+    TermHarmonizationResponse,
+)
 from src.persistence.manifest_reader import read_manifest_parquet
 from src.persistence.manifest_schema import get_manifest_schema
 from src.persistence.manifest_writer import _write_manifest_parquet
+from src.persistence.pv_manifest_store import ColumnPvSets
 from src.stage_5_review_summary.use_cases import _manifest_to_json
 
 
@@ -157,6 +167,29 @@ class TestManifestParquetSchema:
             (12, ColumnKey("col_0012")),
         ]
 
+    @pytest.mark.parametrize("stored_key", [None, ""])
+    def test_reader_rejects_a_row_without_a_column_key(self, tmp_path: Path, stored_key: str | None) -> None:
+        # Given a current-format manifest row with a missing or empty column key
+        path = tmp_path / "corrupt.parquet"
+        fields: dict[str, list[object]] = {name: [None] for name in get_manifest_schema().names}
+        fields.update({
+            "job_id": ["job-1"],
+            "column_key": [stored_key],
+            "column_id": [0],
+            "column_name": ["diagnosis"],
+            "to_harmonize": ["lung cancer"],
+            "top_harmonization": ["Lung Cancer"],
+            "match_fidelity": ["strong"],
+            "row_indices": [[0]],
+        })
+        pq.write_table(pa.table(fields, schema=get_manifest_schema()), path)
+
+        # When the manifest is read
+        summary = read_manifest_parquet(path)
+
+        # Then the corrupt manifest is unreadable instead of guessing a key from the position
+        assert summary is None
+
     def test_writer_emits_empty_legacy_override_field(self, tmp_path: Path) -> None:
         """The provider field remains physical, but review state is not stored in it."""
         row = ManifestRow(
@@ -179,6 +212,47 @@ class TestManifestParquetSchema:
         table = pq.read_table(path)
 
         assert table["manual_overrides"].to_pylist() == [[]]
+
+
+class _UnmatchedProvider:
+    def harmonize(
+        self,
+        requests: tuple[TermHarmonizationRequest, ...],
+    ) -> tuple[TermHarmonizationResponse, ...]:
+        return tuple(TermHarmonizationResponse(None, MatchFidelity.NONE) for _request in requests)
+
+
+def test_harmonization_service_writes_the_dataset_column_key(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given a dataset whose only column has key col_0003 at position 0
+    source = tmp_path / "source.csv"
+    write_tabular(source, dataset_from_rows(headers=["diagnosis"], rows=[["lung"]], source_format=TabularFormat.CSV))
+    keyed_dataset = TabularDataset(
+        columns=[TabularColumn(key="col_0003", index=0, header="diagnosis")],
+        rows=[["lung"]],
+        source_format=TabularFormat.CSV,
+    )
+    monkeypatch.setattr(harmonize, "read_tabular", lambda _path, _sheet: keyed_dataset)
+    mapping = ColumnMappingManifest.from_payload_strict(
+        {"column_mappings": {"col_0003": {"cde_key": "primary_diagnosis", "cde_id": 1}}},
+    )
+
+    # When the production harmonization service runs and writes its manifest
+    result = FileHarmonizationService(_UnmatchedProvider()).run(
+        file_path=source,
+        data_model_version=DataModelVersionReference("gc", "11.0.4"),
+        prepared_manifest=mapping,
+        column_pv_sets=ColumnPvSets({ColumnKey("col_0003"): frozenset({"Lung Cancer"})}),
+        use_cache=False,
+    )
+
+    # Then the stored manifest records the dataset's key and the column's position
+    assert result.status is HarmonizeStatus.SUCCEEDED
+    assert result.manifest_path is not None
+    table = pq.read_table(result.manifest_path)
+    assert table.select(["column_key", "column_id"]).to_pylist() == [{"column_key": "col_0003", "column_id": 0}]
 
 
 class TestManifestToJson:
