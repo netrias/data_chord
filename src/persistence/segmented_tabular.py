@@ -25,20 +25,21 @@ from openpyxl.worksheet.worksheet import Worksheet
 from src.domain.columns import ColumnKey, column_positions
 from src.domain.segmentation import SegmentationSpec
 
-# A cell ("$B$2"), a cell range ("B2:C9") or a column range ("B:C"). Row ranges
-# ("1:1"), names and table references do not match and are left as they are.
-_CELL_END: Final = r"(\$?)([A-Z]{1,3})(\$?\d+)"
-_COLUMN_END: Final = r"(\$?)([A-Z]{1,3})()"
+# Parse each end of an A1 reference independently. A sheet prefix on the first
+# end also applies to an unqualified second end.
+_SHEET: Final = r"'(?:[^']|'')+'|[^'!:]+"
+
+
+def _endpoint_pattern(side: str) -> str:
+    return (
+        rf"(?P<{side}>(?:(?P<{side}_sheet>{_SHEET})!)?"
+        rf"(?P<{side}_absolute>\$?)(?P<{side}_column>[A-Z]{{1,3}})(?P<{side}_row>\$?\d+)?)"
+    )
+
+
 _REFERENCE: Final = re.compile(
-    rf"^{_CELL_END}(?::{_CELL_END})?$|^{_COLUMN_END}:{_COLUMN_END}$", re.IGNORECASE | re.ASCII
+    rf"{_endpoint_pattern('first')}(?::{_endpoint_pattern('last')})?", re.IGNORECASE | re.ASCII,
 )
-
-# Excel also accepts a sheet qualifier on each end of an A1 range.
-_QUALIFIED_CELL: Final = r"(?:'(?:[^']|'')+'|[^'!:]+)!\$?[A-Z]{1,3}\$?\d+"
-_QUALIFIED_RANGE: Final = re.compile(
-    rf"^({_QUALIFIED_CELL}):({_QUALIFIED_CELL})$", re.IGNORECASE | re.ASCII
-)
-
 
 class UnsupportedWorkbookFormulaError(Exception):
     """A workbook contains a formula that cannot be shifted safely."""
@@ -175,41 +176,50 @@ def _shift_formula(formula: str, home_sheet: str, segmented_sheet: str, shift: _
     for token in tokenizer.items:
         if token.type != Token.OPERAND or token.subtype != Token.RANGE:
             continue
-        shifted = _shift_range(token.value, home_sheet, segmented_sheet, shift)
+        shifted = _shift_reference(token.value, home_sheet, segmented_sheet, shift)
         changed = changed or shifted != token.value
         token.value = shifted
     return str(tokenizer.render()) if changed else formula
 
 
-def _shift_range(reference: str, home_sheet: str, segmented_sheet: str, shift: _ColumnShift) -> str:
-    qualified = _QUALIFIED_RANGE.fullmatch(reference)
-    if qualified is None:
-        return _shift_reference(reference, home_sheet, segmented_sheet, shift)
-    return ":".join(_shift_reference(end, home_sheet, segmented_sheet, shift) for end in qualified.groups())
-
-
 def _shift_reference(reference: str, home_sheet: str, segmented_sheet: str, shift: _ColumnShift) -> str:
-    """Shift the columns of one A1 reference when it points into the segmented sheet."""
-    prefix, separator, cells = reference.rpartition("!")
-    sheet = _sheet_name(prefix) if separator else home_sheet
-    if sheet is None or sheet.casefold() != segmented_sheet.casefold():
-        return reference
-    match = _REFERENCE.match(cells)
+    match = _REFERENCE.fullmatch(reference)
     if match is None:
         return reference
-    groups = list(match.groups())
-    ends = [groups[index : index + 3] for index in range(0, len(groups), 3) if groups[index + 1] is not None]
-    shifted = [
-        f"{absolute}{get_column_letter(shift.new_column(column_index_from_string(letters)))}{row}"
-        for absolute, letters, row in ends
-    ]
-    return f"{prefix}{separator}{':'.join(shifted)}"
+    if match["last"] is None:
+        # A standalone sequence of letters is a name. Whole columns occur in ranges.
+        if match["first_row"] is None:
+            return reference
+        return _shift_endpoint(match, "first", home_sheet, segmented_sheet, shift)
+    if bool(match["first_row"]) != bool(match["last_row"]):
+        return reference
+    first = _shift_endpoint(match, "first", home_sheet, segmented_sheet, shift)
+    first_sheet = _sheet_name(match["first_sheet"]) if match["first_sheet"] else home_sheet
+    last = _shift_endpoint(match, "last", first_sheet, segmented_sheet, shift)
+    return f"{first}:{last}"
+
+
+def _shift_endpoint(
+    reference: re.Match[str], side: str, default_sheet: str | None, segmented_sheet: str, shift: _ColumnShift,
+) -> str:
+    qualifier = reference[f"{side}_sheet"]
+    sheet = _sheet_name(qualifier) if qualifier else default_sheet
+    if sheet is None or sheet.casefold() != segmented_sheet.casefold():
+        return reference[side]
+    column = column_index_from_string(reference[f"{side}_column"])
+    new_column = shift.new_column(column)
+    if new_column == column:
+        return reference[side]
+    prefix = f"{qualifier}!" if qualifier else ""
+    absolute = reference[f"{side}_absolute"]
+    row = reference[f"{side}_row"] or ""
+    return f"{prefix}{absolute}{get_column_letter(new_column)}{row}"
 
 
 def _sheet_name(prefix: str) -> str | None:
     """The sheet a reference prefix names; None for an external or multi-sheet prefix."""
     if prefix.startswith("'") and prefix.endswith("'") and len(prefix) >= 2:
-        return prefix[1:-1].replace("''", "'")
+        prefix = prefix[1:-1].replace("''", "'")
     if prefix.startswith("[") or ":" in prefix:
         return None
     return prefix
