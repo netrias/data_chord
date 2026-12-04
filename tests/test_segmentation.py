@@ -445,7 +445,7 @@ def test_segmented_workbook_shifts_only_references_into_the_segmented_sheet(
     output = tmp_path / "segmented.xlsx"
 
     def reject_rectangular_scan(_sheet: Worksheet, min_col: int | None = None) -> None:
-        pytest.fail("A segmented workbook must not scan its cell rectangles")
+        pytest.fail(f"Segmentation scanned a worksheet rectangle starting at column {min_col}.")
 
     with monkeypatch.context() as patch:
         patch.setattr(type(other), "iter_rows", reject_rectangular_scan)
