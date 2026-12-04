@@ -25,6 +25,7 @@ from src.app.harmonization_results import HarmonizationWorkflowResult
 from src.domain.dataset_workflow_ids import DatasetWorkflowId
 from src.domain.harmonization import HarmonizationFailure
 from src.domain.reference_data import ReferenceDataError, ReferenceModelNotFoundError
+from src.domain.segmentation import SegmentationError
 from src.persistence.harmonization_job_store import HarmonizationJobState, LoadedHarmonizationJob
 from src.persistence.workflow_state_store import LoadedWorkflowState
 from src.storage import UploadStorage, UserContext, WorkflowStorage
@@ -201,6 +202,17 @@ class HarmonizationJobService:
             logger.warning(
                 "Superseded harmonization worker stopped before publishing",
                 extra={"file_id": request.file_id, "job_id": accepted_job.polling_job_id},
+            )
+            fail_harmonization_job(
+                workflow_storage=self._workflow_storage,
+                user=user,
+                accepted_job=accepted_job,
+            )
+        except SegmentationError:
+            logger.warning(
+                "Segmentation failed",
+                extra={"file_id": request.file_id, "job_id": accepted_job.polling_job_id},
+                exc_info=True,
             )
             fail_harmonization_job(
                 workflow_storage=self._workflow_storage,

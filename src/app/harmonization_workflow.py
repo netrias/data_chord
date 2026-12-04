@@ -10,7 +10,6 @@ import logging
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import uuid4
 
 from netrias_client import TabularColumn, TabularDataset, TabularFormat, read_tabular, write_tabular
 
@@ -32,7 +31,6 @@ from src.domain.pv_validation import compute_pv_adjustment
 from src.domain.reference_data import ReferenceDataRepository, ReferenceModel
 from src.domain.review_overrides import ReviewOverrides, ReviewProgressState
 from src.domain.segmentation import (
-    SegmentationError,
     SegmentationResult,
     Segmenter,
     build_segmented_dataset,
@@ -67,7 +65,6 @@ from src.storage.file_operation import run_file_operation
 logger = logging.getLogger(__name__)
 
 
-_SEGMENTATION_FAILED_DETAIL = "Segmentation failed."
 
 
 @dataclass(frozen=True)
@@ -131,13 +128,7 @@ class HarmonizationWorkflow:
                 raise FileNotFoundError(file_id)
             prepared = await self._prepare_run(file_id, meta, loaded_state, user)
             worker_path = self._upload_storage.harmonized_path_for(file_id, meta.saved_path)
-            try:
-                source = await self._segment(prepared, worker_path)
-            except SegmentationError:
-                logger.exception("Segmentation failed", extra={"file_id": file_id})
-                return HarmonizationWorkflowResult(
-                    job_id=uuid4().hex, status=HarmonizeStatus.FAILED, detail=_SEGMENTATION_FAILED_DETAIL,
-                )
+            source = await self._segment(prepared, worker_path)
             result = await self._run_harmonizer(
                 dataset=source.dataset,
                 source_path=source.path,
