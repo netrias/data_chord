@@ -147,6 +147,7 @@ def test_analyze_response_does_not_require_full_profiles() -> None:
             "cde_targets": {},
             "manual_overrides": {},
             "column_renames": {},
+            "segmentations": {},
         }
 
 

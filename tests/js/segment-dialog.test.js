@@ -278,6 +278,33 @@ describe('Segmentation dialog', () => {
     assert.deepEqual(applied.spec, existing.spec);
   });
 
+  it('blocks Apply when two parts would get the same output name', async () => {
+    // Given two PV CDEs whose labels, and so output names, are the same once trimmed
+    openSegmentDialog({
+      column: { key: 'col_0001', label: 'tumor_stage' },
+      values: VALUES,
+      cdes: [
+        { key: 'stage_v1', label: 'Stage', description: '' },
+        { key: 'stage_v2', label: 'Stage ', description: '' },
+      ],
+      loadPvs: async () => [],
+      runCheck,
+      onApply: (result) => { applied = result; },
+      reducedMotion: true,
+    });
+
+    // When the curator picks both
+    await pick('A', 'stage_v1');
+    await pick('B', 'stage_v2');
+
+    // Then Apply is disabled with the reason, and clicking it applies nothing
+    const applyButton = $('[data-seg="apply"]');
+    assert.equal(applyButton.disabled, true);
+    assert.equal(applyButton.title, 'Each part needs a different output name');
+    assert.equal($('.seg-foot-reason').textContent, 'Each part needs a different output name');
+    assert.equal(applied, null);
+  });
+
   it('removes and adds slots within 2 to 6', async () => {
     // Given a new dialog with two slots
     open();

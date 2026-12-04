@@ -264,6 +264,7 @@
 .seg-foot { display: flex; align-items: center; gap: 10px; padding: 12px 20px; border-top: 1px solid var(--gray-200); }
 .seg-foot.hidden { display: none; }
 .seg-foot-sp { flex: 1; }
+.seg-foot-reason { font-size: 0.8rem; color: var(--magenta-600); }
 
 .seg-dialog button { font-family: inherit; }
 .seg-dialog button:focus-visible,

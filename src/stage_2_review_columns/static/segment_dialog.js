@@ -163,6 +163,13 @@ export const openSegmentDialog = (options) => {
     return [...byValue].map(([sourceValue, parts]) => ({ source_value: sourceValue, parts }));
   };
 
+  /** Output names follow the save path's rules: trimmed, and different for each part. */
+  const applyBlockedReason = () => {
+    if (!allFilled()) return 'Pick a CDE for each slot';
+    const names = specParts().map((part) => part.output_name.trim());
+    return new Set(names).size === names.length ? '' : 'Each part needs a different output name';
+  };
+
   const specParts = () => draft.slots.map((cdeKey, index) => ({
     letter: LETTERS[index], cde_key: cdeKey, output_name: cdeLabel(cdeKey),
   }));
@@ -513,10 +520,12 @@ export const openSegmentDialog = (options) => {
 
   const renderFoot = () => {
     footEl.classList.toggle('hidden', draft.openSlot !== null);
+    const reason = applyBlockedReason();
     footEl.innerHTML = `
       ${existing && onRemove ? '<button type="button" class="seg-link-btn seg-link-btn--danger" data-seg="remove" aria-label="Remove segmentation">Remove</button>' : ''}
       <span class="seg-foot-sp"></span>
-      <button type="button" class="seg-btn-apply" data-seg="apply" ${allFilled() ? '' : 'disabled'}>Apply</button>
+      ${reason && allFilled() ? `<span class="seg-foot-reason" id="segApplyReason">${_esc(reason)}</span>` : ''}
+      <button type="button" class="seg-btn-apply" data-seg="apply" ${reason ? `disabled title="${_esc(reason)}"` : ''}>Apply</button>
     `;
   };
 
@@ -620,7 +629,7 @@ export const openSegmentDialog = (options) => {
   };
 
   const apply = () => {
-    if (!allFilled()) return;
+    if (applyBlockedReason()) return;
     const result = { spec: { parts: specParts(), examples: examples() }, preferredValue: draft.value };
     close();
     onApply(result);
