@@ -124,7 +124,7 @@ async def save_confirmed_mapping_choices(
 
     Raises ``InvalidSegmentationError`` when a segmentation breaks a rule.
     """
-    if payload.segmentations and not segmentation_enabled:
+    if bool(payload.segmentations) and not segmentation_enabled:
         raise SegmentationDisabledError()
     choices = ConfirmedMappingChoices.from_raw(
         payload.manual_overrides, payload.column_renames, payload.segmentation_specs(),
