@@ -293,7 +293,7 @@ export const stageThreeColumn = ({ harmonized, matched, unresolved, reviewStatus
   column_name: 'diagnosis',
   label: 'diagnosis',
   column_key: 'col_0000',
-  source_column_index: 0,
+  output_column_index: 0,
   review_status: reviewStatus ?? (unresolved > 0 ? 'needs_attention' : 'clear'),
   total_rows: 1204,
   changed_rows: harmonized,

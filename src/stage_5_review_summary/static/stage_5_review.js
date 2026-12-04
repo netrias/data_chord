@@ -154,8 +154,9 @@ const _validConformanceItems = (items) => (
   Array.isArray(items)
     ? items.filter((item) => (
       typeof item?.column === 'string'
-      && Number.isInteger(item?.source_column_index)
-      && item.source_column_index >= 0
+      && typeof item?.column_key === 'string'
+      && Number.isInteger(item?.output_column_index)
+      && item.output_column_index >= 0
       && typeof item?.value === 'string'
     ))
     : []
@@ -176,12 +177,13 @@ const _showConformanceWarning = (items) => {
 
   const grouped = new Map();
   for (const item of items) {
-    const group = grouped.get(item.source_column_index) ?? {
+    const group = grouped.get(item.column_key) ?? {
       column: item.column,
+      outputColumnIndex: item.output_column_index,
       values: [],
     };
     group.values.push(item.value);
-    grouped.set(item.source_column_index, group);
+    grouped.set(item.column_key, group);
   }
   const labelCounts = new Map();
   for (const { column } of grouped.values()) {
@@ -192,12 +194,12 @@ const _showConformanceWarning = (items) => {
     ? '1 value does not match the permissible value set for its mapped ontology.'
     : `${items.length} values do not match the permissible value set for their mapped ontologies.`;
   _conformanceWarningItems.replaceChildren();
-  for (const [sourceColumnIndex, { column, values }] of grouped) {
+  for (const { column, outputColumnIndex, values } of grouped.values()) {
     const group = document.createElement('section');
     group.className = 'conformance-warning-group';
     const title = document.createElement('h3');
     const columnLabel = labelCounts.get(column) > 1
-      ? `${column} · Column ${sourceColumnIndex + 1}`
+      ? `${column} · Column ${outputColumnIndex + 1}`
       : column;
     title.textContent = `${columnLabel} (${values.length})`;
     group.appendChild(title);

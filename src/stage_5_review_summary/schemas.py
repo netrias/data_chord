@@ -21,7 +21,7 @@ class PreparedReviewRequest(StageFiveRequest):
 class ColumnSummary(BaseModel):
     column: str
     column_key: str
-    source_column_index: int
+    output_column_index: int
     distinct_terms: int
     changed_distinct_values: int
     total_rows: int
@@ -54,7 +54,7 @@ class TransformationStep(BaseModel):
 class TermMapping(BaseModel):
     column: str
     column_key: str
-    source_column_index: int
+    output_column_index: int
     original_value: str
     final_value: str
     is_changed: bool
@@ -69,7 +69,9 @@ class NonConformantItem(BaseModel):
     """One distinct final value that needs reviewer attention."""
 
     column: str
-    source_column_index: int
+    column_key: str
+    # Position in the exported table; a derived column has no upload position.
+    output_column_index: int
     value: str
     original: str
 

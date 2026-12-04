@@ -1,0 +1,475 @@
+"""Segmented columns through Stage 2 choices, Stage 3 harmonization, review, and export."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import zipfile
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+from httpx import AsyncClient
+
+import src.app.dependencies as deps
+from src.domain.cde import CDEInfo, CdeType
+from src.domain.cde_catalog import CdeCatalog
+from src.domain.columns import column_key_from_string
+from src.domain.data_model_version_reference import DataModelVersionReference
+from src.domain.dataset_workflow_ids import DatasetWorkflowId
+from src.domain.harmonization import MatchFidelity
+from src.domain.manifest import ColumnMappingManifest
+from src.domain.segmentation import (
+    SegmentationError,
+    SegmentationResult,
+    SegmentationSpec,
+    SegmentLetter,
+    SegmentPart,
+)
+from src.domain.workflow_state import ConfirmedMappingChoices, WorkflowState
+from src.integrations.fake_segmenter import FakeSegmenter
+from src.integrations.harmonize import FileHarmonizationService, TermHarmonizationResponse
+from src.persistence.segmented_dataset_store import (
+    read_review_dataset,
+    save_segmented_dataset,
+    write_segmented_dataset,
+)
+from src.persistence.workflow_state_store import load_workflow_state
+from src.storage import (
+    LocalWorkflowStorage,
+    S3WorkflowStorage,
+    UserContext,
+    WorkflowConflictError,
+    WorkflowFile,
+    WorkflowStorage,
+)
+from tests.conftest import (
+    TEST_TARGET_EXTERNAL_VERSION_NUMBER,
+    TEST_TARGET_SCHEMA,
+    review_precondition,
+    review_state_payload,
+    upload_content,
+)
+from tests.test_s3_workflow_storage import FakeS3Client, dataset_workflow_id
+from tests.test_stage_1_to_3_features import _wait_for_stage_three_job
+
+pytestmark = pytest.mark.asyncio
+
+_SOURCE_CSV = b"id,stage,site\n1,IIIA (AJCC 8),Lung\n2,IV (AJCC 7),Breast\n3,IIIA (AJCC 8),Lung\n4,iv,Heart\n"
+_STAGE_PVS = frozenset({"IIIA", "IV"})
+_SYSTEM_PVS = frozenset({"AJCC 8", "AJCC 7"})
+_UNMAPPED = {"col_0000": None, "col_0002": None}
+
+
+def _segmentation(
+    parts: list[dict[str, str]] | None = None, examples: list[dict[str, object]] | None = None,
+) -> dict[str, object]:
+    return {
+        "parts": parts if parts is not None else [
+            {"letter": "A", "cde_key": "tumor_stage", "output_name": "Stage"},
+            {"letter": "B", "cde_key": "staging_system", "output_name": "System"},
+        ],
+        "examples": examples if examples is not None else [
+            {"source_value": "IIIA (AJCC 8)", "parts": {"A": "IIIA", "B": "AJCC 8"}},
+        ],
+    }
+
+
+class _Provider:
+    """Harmonize the one non-exact stage value; record what was asked."""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, str, tuple[str, ...]]] = []
+
+    def harmonize(self, requests):
+        responses = []
+        for request in requests:
+            self.requests.append((request.cde, request.input_term, request.permissible_values))
+            matched = "IV" if request.input_term == "iv" else None
+            fidelity = MatchFidelity.STRONG if matched else MatchFidelity.NONE
+            responses.append(TermHarmonizationResponse(matched, fidelity))
+        return tuple(responses)
+
+
+class _RecordingSegmenter:
+    def __init__(self, fail: bool = False) -> None:
+        self.calls: list[tuple[str, tuple[str, ...]]] = []
+        self._fail = fail
+
+    async def segment(self, spec: SegmentationSpec, distinct_values: tuple[str, ...]) -> SegmentationResult:
+        self.calls.append((str(spec.source_key), distinct_values))
+        if self._fail:
+            raise SegmentationError("secret provider text")
+        return await FakeSegmenter().segment(spec, distinct_values)
+
+
+@pytest.fixture
+def segmentation_model(app_client: AsyncClient) -> None:
+    """Add two PV CDEs for the parts and one pass-through CDE to the test model."""
+    repository = deps.get_reference_data_repository()
+    assert isinstance(repository, Mock)
+    model = repository.load_model.return_value
+    extra = [
+        CDEInfo(None, "tumor_stage", "Tumor stage", CdeType.PV),
+        CDEInfo(None, "staging_system", "Staging system", CdeType.PV),
+        CDEInfo(None, "free_text", "Free text", CdeType.PASSTHROUGH),
+    ]
+    repository.load_model.return_value = replace(
+        model,
+        catalog=CdeCatalog.from_cdes([*model.catalog, *extra]),
+        pvs=model.pvs.with_values({"tumor_stage": _STAGE_PVS, "staging_system": _SYSTEM_PVS, "free_text": frozenset()}),
+    )
+
+
+@pytest.fixture
+def segmentation_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATA_CHORD_SEGMENTATION_ENABLED", "true")
+
+
+def _install(monkeypatch: pytest.MonkeyPatch, segmenter: _RecordingSegmenter, provider: _Provider) -> None:
+    monkeypatch.setattr(deps, "_harmonize_service", FileHarmonizationService(provider))
+    monkeypatch.setattr(deps, "_segmenter", segmenter)
+    monkeypatch.setattr(deps, "_harmonization_job_service", None)
+
+
+async def _analyzed(client: AsyncClient) -> DatasetWorkflowId:
+    file_id = await upload_content(client, _SOURCE_CSV, "stages.csv")
+    analyzed = await client.post(
+        "/stage-1/analyze",
+        json={
+            "file_id": file_id,
+            "data_model_key": TEST_TARGET_SCHEMA,
+            "external_version_number": TEST_TARGET_EXTERNAL_VERSION_NUMBER,
+        },
+    )
+    assert analyzed.status_code == 200, analyzed.text
+    return file_id
+
+
+async def _save_choices(
+    client: AsyncClient, file_id: str, segmentations: dict[str, object], overrides: dict[str, str | None] | None = None,
+):
+    return await client.post(
+        "/stage-2/choices",
+        json={
+            "file_id": file_id,
+            "manual_overrides": overrides if overrides is not None else _UNMAPPED,
+            "column_renames": {},
+            "segmentations": segmentations,
+        },
+    )
+
+
+def _stored_state(file_id: str) -> WorkflowState:
+    loaded = load_workflow_state(deps.get_workflow_storage(), deps.get_user_context(), file_id)
+    assert loaded is not None
+    return loaded.state
+
+
+async def _harmonized(client: AsyncClient, file_id: str) -> dict[str, object]:
+    start = await client.post("/stage-3/harmonize", json={"file_id": file_id})
+    assert start.status_code == 200, start.text
+    job = start.json()
+    if job["status"] not in {"succeeded", "failed"}:
+        job = await _wait_for_stage_three_job(client, job["job_id"], file_id)
+    return job
+
+
+@pytest.mark.usefixtures("segmentation_model")
+async def test_flag_off_rejects_segmentations_without_writing(
+    app_client: AsyncClient,
+) -> None:
+    # Given an analyzed upload, with segmentation not enabled
+    file_id = await _analyzed(app_client)
+    before = load_workflow_state(deps.get_workflow_storage(), deps.get_user_context(), file_id)
+    assert before is not None
+
+    # When Stage 2 saves choices that segment a column
+    response = await _save_choices(app_client, file_id, {"col_0001": _segmentation()})
+
+    # Then the request is invalid (the public detail stays generic) and the plan is unchanged
+    assert response.status_code == 422, response.text
+    after = load_workflow_state(deps.get_workflow_storage(), deps.get_user_context(), file_id)
+    assert after is not None and after.version == before.version
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_flag_on_saves_segmentations_in_workflow_state_v4(
+    app_client: AsyncClient,
+) -> None:
+    # Given an analyzed upload with segmentation enabled
+    file_id = await _analyzed(app_client)
+
+    # When Stage 2 saves a segmentation
+    response = await _save_choices(app_client, file_id, {"col_0001": _segmentation()})
+
+    # Then the stored v4 plan holds it
+    assert response.status_code == 200, response.text
+    state = _stored_state(file_id)
+    assert state.to_store()["schema_version"] == 4
+    assert state.mapping_choices is not None
+    spec = state.mapping_choices.segmentations[column_key_from_string("col_0001")]
+    assert [(part.letter, part.cde_key, part.output_name) for part in spec.parts] == [
+        (SegmentLetter.A, "tumor_stage", "Stage"), (SegmentLetter.B, "staging_system", "System"),
+    ]
+    assert [(example.source_value, dict(example.parts)) for example in spec.examples] == [
+        ("IIIA (AJCC 8)", {SegmentLetter.A: "IIIA", SegmentLetter.B: "AJCC 8"}),
+    ]
+
+
+_PART = {"letter": "A", "cde_key": "tumor_stage", "output_name": "Stage"}
+
+
+@pytest.mark.parametrize(
+    ("source", "segmentation", "overrides"),
+    [
+        ("col_0001", _segmentation(parts=[_PART, {"letter": "B", "cde_key": "free_text", "output_name": "N"}]), None),
+        ("col_0001", _segmentation(parts=[_PART]), None),
+        (
+            "col_0001",
+            _segmentation(parts=[
+                {"letter": letter, "cde_key": f"c{letter}", "output_name": letter} for letter in "ABCDEF"
+            ] + [{"letter": "A", "cde_key": "cX", "output_name": "X"}]),
+            None,
+        ),
+        ("col_0001", _segmentation(parts=[_PART, {**_PART, "letter": "B", "output_name": "Again"}]), None),
+        ("col_0001~a", _segmentation(), None),
+        ("col_0001", _segmentation(examples=[{"source_value": "x", "parts": {"C": "y"}}]), None),
+        ("col_0009", _segmentation(), None),
+        ("col_0001", _segmentation(), {"col_0001~a": "tumor_stage"}),
+    ],
+    ids=["pass-through-cde", "one-part", "seven-parts", "repeated-cde", "derived-source", "unknown-example-letter",
+         "unknown-source-column", "derived-key-in-overrides"],
+)
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_invalid_segmentations_are_rejected_with_422(
+    app_client: AsyncClient,
+    source: str, segmentation: dict[str, object], overrides: dict[str, str | None] | None,
+) -> None:
+    # Given an analyzed upload with segmentation enabled
+    file_id = await _analyzed(app_client)
+    before = load_workflow_state(deps.get_workflow_storage(), deps.get_user_context(), file_id)
+    assert before is not None
+
+    # When Stage 2 saves a segmentation that breaks one rule
+    response = await _save_choices(app_client, file_id, {source: segmentation}, overrides)
+
+    # Then the request is rejected and nothing is written
+    assert response.status_code == 422, response.text
+    after = load_workflow_state(deps.get_workflow_storage(), deps.get_user_context(), file_id)
+    assert after is not None and after.version == before.version
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_unknown_stored_schema_version_is_a_conflict(
+    app_client: AsyncClient,
+) -> None:
+    # Given a stored plan with a schema version this release does not know
+    file_id = await _analyzed(app_client)
+    storage, user = deps.get_workflow_storage(), deps.get_user_context()
+    stored = storage.read_json(user, file_id, WorkflowFile.WORKFLOW_STATE)
+    assert stored is not None and isinstance(stored.data, dict)
+    storage.write_json(
+        user, file_id, WorkflowFile.WORKFLOW_STATE, {**stored.data, "schema_version": 99},
+        expected_version=stored.version,
+    )
+
+    # When Stage 2 saves a segmentation
+    response = await _save_choices(app_client, file_id, {"col_0001": _segmentation()})
+
+    # Then it is a conflict and the record is not overwritten
+    assert response.status_code == 409, response.text
+    unchanged = storage.read_json(user, file_id, WorkflowFile.WORKFLOW_STATE)
+    assert unchanged is not None and isinstance(unchanged.data, dict)
+    assert unchanged.data["schema_version"] == 99
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_segmented_columns_flow_through_harmonization_review_and_export(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given a saved plan that splits the stage column into Stage and System
+    segmenter, provider = _RecordingSegmenter(), _Provider()
+    _install(monkeypatch, segmenter, provider)
+    file_id = await _analyzed(app_client)
+    saved = await _save_choices(app_client, file_id, {"col_0001": _segmentation()})
+    assert saved.status_code == 200, saved.text
+
+    # When Stage 3 harmonizes the plan
+    job = await _harmonized(app_client, file_id)
+
+    # Then the segmenter ran once with every distinct value, and only non-exact parts reached the provider
+    assert job["status"] == "succeeded", job
+    assert segmenter.calls == [("col_0001", ("IIIA (AJCC 8)", "IV (AJCC 7)", "iv"))]
+    assert provider.requests == [("tumor_stage", "iv", ("IIIA", "IV"))]
+
+    # And the durable segmented dataset replaces the source column in place
+    storage, user = deps.get_workflow_storage(), deps.get_user_context()
+    segmented = read_review_dataset(storage, user, _stored_state(file_id), Path("unused-upload.csv"))
+    assert [(column.key, column.header) for column in segmented.columns] == [
+        ("col_0000", "id"), ("col_0001~a", "Stage"), ("col_0001~b", "System"), ("col_0002", "site"),
+    ]
+    assert segmented.rows == [
+        ["1", "IIIA", "AJCC 8", "Lung"], ["2", "IV", "AJCC 7", "Breast"],
+        ["3", "IIIA", "AJCC 8", "Lung"], ["4", "iv", "", "Heart"],
+    ]
+
+    # And Stage 4 reviews the derived columns against their own PVs
+    rows = await app_client.post("/stage-4/rows", json={"file_id": file_id})
+    assert rows.status_code == 200, rows.text
+    review = rows.json()
+    assert [column["columnKey"] for column in review["columns"]] == ["col_0001~a", "col_0001~b"]
+    assert review["columnPVs"] == {"col_0001~a": sorted(_STAGE_PVS), "col_0001~b": sorted(_SYSTEM_PVS)}
+    stage = {item["originalValue"]: item["harmonizedValue"] for item in review["columns"][0]["transformations"]}
+    assert stage == {"IIIA": "IIIA", "IV": "IV", "iv": "IV"}
+
+    # And row context shows the source value before its parts
+    context = await app_client.post("/stage-4/row-context", json={"file_id": file_id, "row_indices": [3]})
+    assert context.status_code == 200, context.text
+    assert context.json() == {
+        "headers": ["id", "stage", "Stage", "System", "site"],
+        "column_keys": ["col_0000", "col_0001", "col_0001~a", "col_0001~b", "col_0002"],
+        "rows": [["4", "iv", "iv", "", "Heart"]],
+    }
+
+    # When the reviewer overrides one derived cell and downloads the result
+    headers = await review_precondition(app_client, file_id)
+    override = await app_client.post(
+        "/stage-4/overrides",
+        headers=headers,
+        json={
+            "file_id": file_id,
+            "overrides": {"2": {"col_0001~b": {"human_value": "AJCC 8", "original_value": "AJCC 7"}}},
+            "review_state": review_state_payload(),
+        },
+    )
+    assert override.status_code == 200, override.text
+    download = await app_client.post("/stage-5/download", json={"file_id": file_id})
+    assert download.status_code == 200, download.text
+
+    # Then the final table has the derived columns where the source was, with the override
+    with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+        names = archive.namelist()
+        table = list(csv.reader(io.StringIO(archive.read(next(n for n in names if n.endswith(".csv"))).decode())))
+        manifest = json.loads(archive.read(next(n for n in names if n.endswith("_manifest.json"))))
+        audit = json.loads(archive.read(next(n for n in names if n.endswith("_cde_mapping.json"))))
+    assert table == [
+        ["id", "Stage", "System", "site"],
+        ["1", "IIIA", "AJCC 8", "Lung"], ["2", "IV", "AJCC 8", "Breast"],
+        ["3", "IIIA", "AJCC 8", "Lung"], ["4", "IV", "", "Heart"],
+    ]
+
+    # And the manifest JSON carries derived keys at their output positions
+    assert sorted({(row["column_key"], row["column_id"], row["column_name"]) for row in manifest}) == [
+        ("col_0001~a", 1, "Stage"), ("col_0001~b", 2, "System"),
+    ]
+
+    # And the audit links each derived column to its source, which records that it was segmented
+    entries = {entry["column_key"]: entry for entry in audit["mappings"]}
+    assert entries["col_0001"] == {
+        "column_key": "col_0001", "source_column_name": "stage", "mapping_source": "segmented",
+        "maps_values": False,
+    }
+    assert entries["col_0001~a"] == {
+        "column_key": "col_0001~a", "source_column_name": "stage", "output_column_name": "Stage",
+        "cde_key": "tumor_stage", "cde_description": "Tumor stage", "cde_type": "pv",
+        "mapping_source": "segmented", "maps_values": True, "source_column_key": "col_0001",
+        "segmentation_examples": [{"source_value": "IIIA (AJCC 8)", "value": "IIIA"}],
+    }
+    assert entries["col_0001~b"]["source_column_key"] == "col_0001"
+    assert sorted(entries) == ["col_0000", "col_0001", "col_0001~a", "col_0001~b", "col_0002"]
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_segmenter_failure_fails_the_job_with_a_safe_message(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given a saved segmentation and a segmenter that fails
+    segmenter, provider = _RecordingSegmenter(fail=True), _Provider()
+    _install(monkeypatch, segmenter, provider)
+    file_id = await _analyzed(app_client)
+    assert (await _save_choices(app_client, file_id, {"col_0001": _segmentation()})).status_code == 200
+
+    # When Stage 3 runs
+    job = await _harmonized(app_client, file_id)
+
+    # Then the durable job failed with the generic safe message, and nothing was harmonized or published
+    assert (job["status"], job["detail"]) == ("failed", "Harmonization failed. Please retry.")
+    assert "secret" not in json.dumps(job)
+    assert provider.requests == []
+    storage, user = deps.get_workflow_storage(), deps.get_user_context()
+    assert storage.artifact_version(user, file_id, WorkflowFile.SEGMENTED_DATASET) is None
+    assert storage.artifact_version(user, file_id, WorkflowFile.HARMONIZED_OUTPUT) is None
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_editing_the_segmentation_after_a_run_makes_review_out_of_date(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given a successful run of one segmentation
+    _install(monkeypatch, _RecordingSegmenter(), _Provider())
+    file_id = await _analyzed(app_client)
+    assert (await _save_choices(app_client, file_id, {"col_0001": _segmentation()})).status_code == 200
+    assert (await _harmonized(app_client, file_id))["status"] == "succeeded"
+    assert (await app_client.post("/stage-4/rows", json={"file_id": file_id})).status_code == 200
+
+    # When the curator renames one part
+    edited = _segmentation(parts=[
+        {"letter": "A", "cde_key": "tumor_stage", "output_name": "Tumor Stage"},
+        {"letter": "B", "cde_key": "staging_system", "output_name": "System"},
+    ])
+    assert (await _save_choices(app_client, file_id, {"col_0001": edited})).status_code == 200
+
+    # Then Stages 4 and 5 report that the result is out of date
+    rows = await app_client.post("/stage-4/rows", json={"file_id": file_id})
+    summary = await app_client.post("/stage-5/summary", json={"file_id": file_id})
+    for response in (rows, summary):
+        assert response.status_code == 409, response.text
+        assert "out of date" in response.json()["detail"]
+
+
+def _storage(backend: str, tmp_path: Path) -> WorkflowStorage:
+    if backend == "s3":
+        return S3WorkflowStorage(bucket="bucket", prefix="app", client=FakeS3Client())
+    return LocalWorkflowStorage(tmp_path / "workflow_storage")
+
+
+@pytest.mark.parametrize("backend", ["local", "s3"])
+async def test_segmented_dataset_artifact_has_local_and_s3_parity(backend: str, tmp_path: Path) -> None:
+    # Given a workflow on each storage backend and a plan that segments one column
+    storage = _storage(backend, tmp_path)
+    user = UserContext(user_id="alice")
+    file_id = dataset_workflow_id()
+    storage.create_workflow(user, file_id)
+    spec = SegmentationSpec(
+        column_key_from_string("col_0000"),
+        (SegmentPart(SegmentLetter.A, "a", "A"), SegmentPart(SegmentLetter.B, "b", "B")),
+    )
+    state = WorkflowState.from_data_model_version(
+        file_id, DataModelVersionReference("model", "1"), ColumnMappingManifest.empty(),
+    ).with_mapping_choices(ConfirmedMappingChoices.from_raw({}, {}, {spec.source_key: spec}))
+    dataset = _segmented_fixture()
+    path = tmp_path / "segmented.parquet"
+    write_segmented_dataset(path, dataset)
+    assert storage.artifact_version(user, file_id, WorkflowFile.SEGMENTED_DATASET) is None
+
+    # When the dataset is published, read back, and then replaced with a stale version
+    save_segmented_dataset(storage, user, file_id, path, None)
+    restored = read_review_dataset(storage, user, state, tmp_path / "unused.csv")
+    with pytest.raises(WorkflowConflictError):
+        save_segmented_dataset(storage, user, file_id, path, None)
+
+    # Then both backends return the same dataset and reject the stale replacement
+    assert restored == dataset
+
+
+def _segmented_fixture():
+    from netrias_client import TabularColumn, TabularDataset, TabularFormat
+
+    return TabularDataset(
+        columns=[TabularColumn("col_0000~a", 0, "A"), TabularColumn("col_0000~b", 1, "B")],
+        rows=[[" x ", ""], ["y", "z"]],
+        source_format=TabularFormat.CSV,
+    )

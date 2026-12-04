@@ -26,7 +26,7 @@ def _outcome(
 ) -> FinalizedValueOutcome:
     return FinalizedValueOutcome(
         column_key=column_key_for_index(column_index),
-        source_column_index=column_index,
+        output_column_index=column_index,
         column_label=label,
         original_value=original,
         final_value=final,
@@ -133,7 +133,7 @@ def test_columns_are_sorted_by_source_index_not_activity_or_label() -> None:
         _outcome(column_index=1, label="middle", original="M", final="M"),
     ])
 
-    assert [summary.source_column_index for summary in summaries] == [0, 1, 2]
+    assert [summary.output_column_index for summary in summaries] == [0, 1, 2]
     assert [summary.column_label for summary in summaries] == ["zeta", "middle", "alpha"]
 
 
@@ -143,7 +143,7 @@ def test_one_column_key_cannot_mix_source_identity() -> None:
             _outcome(column_index=0, label="diagnosis"),
             FinalizedValueOutcome(
                 column_key=column_key_for_index(0),
-                source_column_index=1,
+                output_column_index=1,
                 column_label="other",
                 original_value="A",
                 final_value="A",

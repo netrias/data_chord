@@ -53,8 +53,8 @@ const _safeCount = (value) => {
 
 const _columnOutcome = (column) => ({
   columnKey: column.column_key ?? '',
-  sourceColumnIndex: Number.isInteger(column.source_column_index)
-    ? column.source_column_index
+  outputColumnIndex: Number.isInteger(column.output_column_index)
+    ? column.output_column_index
     : null,
   label: column.label ?? column.column_name ?? 'Unnamed column',
   changedDistinctValues: _safeCount(column.unique_terms_changed),
@@ -250,8 +250,8 @@ const _renderMetricsDashboard = (job) => {
     .filter((column) => column.changedDistinctValues > 0 || column.nonConformantValues > 0)
     .sort((left, right) => (
       Number(right.nonConformantValues > 0) - Number(left.nonConformantValues > 0)
-      || (left.sourceColumnIndex ?? Number.MAX_SAFE_INTEGER)
-        - (right.sourceColumnIndex ?? Number.MAX_SAFE_INTEGER)
+      || (left.outputColumnIndex ?? Number.MAX_SAFE_INTEGER)
+        - (right.outputColumnIndex ?? Number.MAX_SAFE_INTEGER)
     ));
   const remaining = columns.filter(
     (column) => column.changedDistinctValues === 0 && column.nonConformantValues === 0,

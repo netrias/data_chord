@@ -334,7 +334,7 @@ def _build_columns_from_manifest(
                 columnLabel=column_labels[col_key] or "Unknown",
                 targetCdeKey=target_cde_key,
                 targetCdeLabel=target_cde_key,
-                sourceColumnIndex=column_indices[col_key],
+                outputColumnIndex=column_indices[col_key],
                 termCount=len(transformations),
                 termsWithChanges=terms_with_changes,
                 transformations=transformations,

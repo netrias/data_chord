@@ -35,12 +35,12 @@ const createTransformation = ({
   manualOverride: null,
 });
 
-const createColumn = (columnKey, transformations, sourceColumnIndex = 0) => ({
+const createColumn = (columnKey, transformations, outputColumnIndex = 0) => ({
   columnKey,
   columnLabel: columnKey.replaceAll('_', ' '),
   targetCdeKey: `${columnKey}_cde`,
   targetCdeLabel: `${columnKey} CDE`,
-  sourceColumnIndex,
+  outputColumnIndex,
   termCount: transformations.length,
   termsWithChanges: transformations.filter((entry) => entry.isChanged).length,
   transformations,

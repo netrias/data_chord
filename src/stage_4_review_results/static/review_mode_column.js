@@ -109,7 +109,7 @@ const getColumnSummaries = (columns, entriesPerBatch = DEFAULT_ENTRIES_PER_BATCH
         columnKey: col.columnKey,
         targetCdeKey: col.targetCdeKey,
         targetCdeLabel: col.targetCdeLabel,
-        columnIndex: col.sourceColumnIndex,
+        columnIndex: col.outputColumnIndex,
         batchWithinColumn: batch + 1,
         totalBatchesInColumn: batchCount,
         entryCount: sortedEntries.length,

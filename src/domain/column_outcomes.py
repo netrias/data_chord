@@ -37,7 +37,8 @@ class FinalizedValueOutcome:
     """One current final-value result, possibly shared by several source rows."""
 
     column_key: ColumnKey
-    source_column_index: int
+    # Position in the harmonized output; a derived column has no upload position.
+    output_column_index: int
     column_label: str
     original_value: str
     final_value: str
@@ -47,8 +48,8 @@ class FinalizedValueOutcome:
     is_pv_conformant: bool
 
     def __post_init__(self) -> None:
-        if self.source_column_index < 0:
-            raise ValueError("source_column_index must be non-negative")
+        if self.output_column_index < 0:
+            raise ValueError("output_column_index must be non-negative")
         if self.occurrence_count < 1:
             raise ValueError("occurrence_count must be positive")
 
@@ -71,7 +72,7 @@ class ColumnOutcome:
     """Current output effects for one stable source column."""
 
     column_key: ColumnKey
-    source_column_index: int
+    output_column_index: int
     column_label: str
     total_distinct_values: int
     changed_distinct_values: int
@@ -92,7 +93,7 @@ def summarize_column_outcomes(outcomes: list[FinalizedValueOutcome]) -> list[Col
         by_column[outcome.column_key].append(outcome)
 
     summaries = [_summarize_column(column_outcomes) for column_outcomes in by_column.values()]
-    return sorted(summaries, key=lambda summary: summary.source_column_index)
+    return sorted(summaries, key=lambda summary: summary.output_column_index)
 
 
 def _summarize_column(outcomes: list[FinalizedValueOutcome]) -> ColumnOutcome:
@@ -113,7 +114,7 @@ def _summarize_column(outcomes: list[FinalizedValueOutcome]) -> ColumnOutcome:
     }
     return ColumnOutcome(
         column_key=first.column_key,
-        source_column_index=first.source_column_index,
+        output_column_index=first.output_column_index,
         column_label=first.column_label,
         total_distinct_values=len(originals),
         changed_distinct_values=len(changed_originals),
@@ -133,7 +134,7 @@ def _summarize_column(outcomes: list[FinalizedValueOutcome]) -> ColumnOutcome:
 def _column_identity(outcomes: list[FinalizedValueOutcome]) -> FinalizedValueOutcome:
     first = outcomes[0]
     for outcome in outcomes:
-        if outcome.source_column_index != first.source_column_index or outcome.column_label != first.column_label:
+        if outcome.output_column_index != first.output_column_index or outcome.column_label != first.column_label:
             raise ValueError(f"Inconsistent identity for source column {first.column_key}")
     return first
 

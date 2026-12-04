@@ -146,13 +146,15 @@ async def test_stage5_summary_returns_current_unique_bad_values(
     assert data["non_conformant_items"] == [
         {
             "column": "diagnosis",
-            "source_column_index": 0,
+            "column_key": "col_0000",
+            "output_column_index": 0,
             "value": "Bad",
             "original": "Bad",
         },
         {
             "column": "diagnosis",
-            "source_column_index": 0,
+            "column_key": "col_0000",
+            "output_column_index": 0,
             "value": "Bad AI",
             "original": "Source",
         },
@@ -228,7 +230,8 @@ async def test_stage5_summary_matches_active_per_cell_export_values(
     assert summary_response.json()["non_conformant_items"] == [
         {
             "column": "diagnosis",
-            "source_column_index": 0,
+            "column_key": "col_0000",
+            "output_column_index": 0,
             "value": "Disallowed",
             "original": "Repeated",
         },
@@ -275,13 +278,15 @@ async def test_stage5_summary_owns_the_non_conformant_result(
     assert response.json()["non_conformant_items"] == [
         {
             "column": "diagnosis",
-            "source_column_index": 0,
+            "column_key": "col_0000",
+            "output_column_index": 0,
             "value": "Bad",
             "original": "Bad",
         },
         {
             "column": "diagnosis",
-            "source_column_index": 0,
+            "column_key": "col_0000",
+            "output_column_index": 0,
             "value": "Bad AI",
             "original": "Original",
         },
@@ -316,7 +321,8 @@ async def test_stage5_summary_deduplicates_by_column_original_and_final(
     assert response.json()["non_conformant_items"] == [
         {
             "column": "diagnosis",
-            "source_column_index": 0,
+            "column_key": "col_0000",
+            "output_column_index": 0,
             "value": "Bad",
             "original": "Bad",
         },
@@ -351,7 +357,8 @@ async def test_stage5_summary_ignores_columns_without_pvs_and_empty_values(
     assert response.json()["non_conformant_items"] == [
         {
             "column": "diagnosis",
-            "source_column_index": 0,
+            "column_key": "col_0000",
+            "output_column_index": 0,
             "value": "Bad",
             "original": "Bad",
         },
@@ -415,13 +422,15 @@ async def test_stage5_summary_keeps_two_bad_outputs_for_one_source_value(
     assert response.json()["non_conformant_items"] == [
         {
             "column": "diagnosis",
-            "source_column_index": 0,
+            "column_key": "col_0000",
+            "output_column_index": 0,
             "value": "Bad A",
             "original": "Repeated",
         },
         {
             "column": "diagnosis",
-            "source_column_index": 0,
+            "column_key": "col_0000",
+            "output_column_index": 0,
             "value": "Bad B",
             "original": "Repeated",
         },

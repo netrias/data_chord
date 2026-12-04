@@ -41,7 +41,7 @@ class HarmonizationColumnBreakdown(BaseModel):
     column_name: str
     label: str
     column_key: str | None = None
-    source_column_index: int | None = Field(default=None, ge=0)
+    output_column_index: int | None = Field(default=None, ge=0)
     review_status: FinalValueReviewStatus | None = None
     total_rows: int
     changed_rows: int

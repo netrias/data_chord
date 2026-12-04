@@ -107,7 +107,7 @@ class TestSummaryAggregation:
         schema = build_harmonization_manifest_summary(manifest, column_pv_map)
 
         # Then: the blank value remains unchanged and column results follow source order.
-        assert [column.source_column_index for column in schema.column_breakdowns] == [0, 2]
+        assert [column.output_column_index for column in schema.column_breakdowns] == [0, 2]
         first, later = schema.column_breakdowns
         assert first.changed_rows == 0
         assert first.non_conformant_terms == 1

@@ -109,10 +109,7 @@ def _load_inputs(
         if meta is None:
             raise HarmonizationNotReadyError("Upload not found. Return to Stage 1 and upload it again.")
         with performance_span("stage5.summary.source_row_count"):
-            try:
-                original = read_review_dataset(storage, user, ready.workflow.state, meta.saved_path)
-            except SegmentedDatasetUnavailableError as exc:
-                raise HarmonizationNotReadyError(SEGMENTED_DATASET_RECOVERY_DETAIL) from exc
+            original = _reviewed_dataset(storage, user, ready, meta.saved_path)
     with performance_span("stage5.summary.manifest_read"):
         with open_generated_artifact(storage, user, file_id, WorkflowFile.HARMONIZATION_MANIFEST_BASE) as path:
             manifest = read_manifest_parquet(path) if path else None
@@ -125,6 +122,15 @@ def _load_inputs(
         elif review and review.value.run_id is None:
             _check_legacy_review(review.value, original, ready.job.job.started_at)
     return ReviewedInputs(ready, meta, original, manifest, review)
+
+
+def _reviewed_dataset(
+    storage: WorkflowStorage, user: UserContext, ready: ReadyHarmonization, upload: Path,
+) -> TabularDataset:
+    try:
+        return read_review_dataset(storage, user, ready.workflow.state, upload)
+    except SegmentedDatasetUnavailableError as exc:
+        raise HarmonizationNotReadyError(SEGMENTED_DATASET_RECOVERY_DETAIL) from exc
 
 
 def _check_legacy_review(review: ReviewOverrides, source: TabularDataset, job_started: datetime) -> None:
@@ -218,8 +224,8 @@ def _partial_summary(
             if not check_value_conformance(value, allowed):
                 original = source[column.index]
                 warnings[column.index, original, value] = NonConformantItem(
-                    column=final.columns[column.index].header, source_column_index=column.index,
-                    original=original, value=value,
+                    column=final.columns[column.index].header, column_key=column.key,
+                    output_column_index=column.index, original=original, value=value,
                 )
     model = inputs.ready.workflow.state.data_model_version
     return StageFiveSummaryResponse(
@@ -354,7 +360,7 @@ class _MappingInfo:
 class _UniqueTermMapping:
     """Identity for one current column/original/final output mapping."""
 
-    source_column_index: int
+    output_column_index: int
     column_key: str
     column_label: str
     original_value: str
@@ -392,7 +398,7 @@ def _assemble_summary_response(
         TermMapping(
             column=key.column_label,
             column_key=key.column_key,
-            source_column_index=key.source_column_index,
+            output_column_index=key.output_column_index,
             original_value=key.original_value,
             final_value=key.final_value,
             is_changed=key.original_value != key.final_value,
@@ -417,7 +423,7 @@ def _assemble_summary_response(
             ColumnSummary(
                 column=outcome.column_label,
                 column_key=str(outcome.column_key),
-                source_column_index=outcome.source_column_index,
+                output_column_index=outcome.output_column_index,
                 distinct_terms=outcome.total_distinct_values,
                 changed_distinct_values=outcome.changed_distinct_values,
                 total_rows=source_row_count,
@@ -456,7 +462,8 @@ def _non_conformant_items(
         items.append(
             NonConformantItem(
                 column=outcome.column_label,
-                source_column_index=outcome.source_column_index,
+                column_key=str(outcome.column_key),
+                output_column_index=outcome.output_column_index,
                 value=outcome.final_value,
                 original=outcome.original_value,
             )
@@ -486,7 +493,7 @@ def _finalized_outcomes_for_manifest_row(
     return [
         FinalizedValueOutcome(
             column_key=row.column_key,
-            source_column_index=row.column_id,
+            output_column_index=row.column_id,
             column_label=row.column_name,
             original_value=row.to_harmonize,
             final_value=final_value,
@@ -549,7 +556,7 @@ def _track_current_mappings(
         outcome = outcome_by_value[(current_value, current_source)]
         history = _build_history(row, upload_timestamp, pv_set, review_overrides, row_index)
         key = _UniqueTermMapping(
-            source_column_index=outcome.source_column_index,
+            output_column_index=outcome.output_column_index,
             column_key=str(outcome.column_key),
             column_label=outcome.column_label,
             original_value=outcome.original_value,
