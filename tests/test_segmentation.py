@@ -290,30 +290,57 @@ def test_workflow_state_v4_round_trips_segmentations() -> None:
     assert loaded == state
 
 
-def test_workflow_state_v3_loads_without_segmentations_and_saves_as_v4() -> None:
-    # Given a schema 3 record written before segmentation existed
-    stored = _state(ConfirmedMappingChoices.from_raw({"col_0000": "diagnosis"}, {"col_0000": "Dx"}, {})).to_store()
-    stored["schema_version"] = 3
-    del stored["segmentations"]
+# Written by the release before segmentation (PR 1 head 6540e0ef). Keep it literal:
+# it is the contract that lets that release read plans saved by this one.
+_V3_GOLDEN: dict[str, object] = {
+    "column_renames": {"col_0000": "Dx"},
+    "data_model_key": "model",
+    "external_version_number": "1",
+    "file_id": _FILE_ID,
+    "manual_overrides": {"col_0000": "diagnosis", "col_0001": None},
+    "mapping_manifest": {"column_mappings": {}},
+    "schema_version": 3,
+    "selected_sheet": None,
+}
 
+
+def test_workflow_state_v3_golden_loads_and_saves_byte_for_byte() -> None:
+    # Given a schema 3 record exactly as the release before segmentation wrote it
     # When it is loaded and saved again
-    loaded = WorkflowState.from_store(stored, _FILE_ID)
+    loaded = WorkflowState.from_store(_V3_GOLDEN, _FILE_ID)
+    saved = loaded.to_store()
 
-    # Then it has no segmentations and saves as schema 4
+    # Then it has no segmentations and saves as the same schema 3 record
     assert loaded.mapping_choices is not None
     assert dict(loaded.mapping_choices.segmentations) == {}
-    assert loaded.to_store()["schema_version"] == 4
+    assert dict(loaded.mapping_choices.column_overrides.to_strings()) == {"col_0000": "diagnosis", "col_0001": None}
+    assert saved == _V3_GOLDEN
+
+
+def test_workflow_state_drops_back_to_v3_when_segmentations_are_removed() -> None:
+    # Given a schema 4 plan whose segmentations are then removed
+    segmented = _state(ConfirmedMappingChoices.from_raw({}, {}, {_SOURCE: _spec()}))
+    plain = _state(ConfirmedMappingChoices.from_raw({}, {}, {}))
+
+    # When each is stored
+    # Then only the plan with segmentations uses schema 4
+    assert segmented.to_store()["schema_version"] == 4
+    assert plain.to_store()["schema_version"] == 3
+    assert "segmentations" not in plain.to_store()
+
+
+def _v4_payload(segmentations: object) -> dict[str, object]:
+    return {**_V3_GOLDEN, "schema_version": 4, "segmentations": segmentations}
 
 
 @pytest.mark.parametrize(
     "segmentations",
-    [{"col_0001": {"parts": [{"letter": "A", "cde_key": "a", "output_name": "A"}], "examples": []}}, []],
-    ids=["breaks-a-rule", "not-an-object"],
+    [{"col_0001": {"parts": [{"letter": "A", "cde_key": "a", "output_name": "A"}], "examples": []}}, [], {}],
+    ids=["breaks-a-rule", "not-an-object", "empty"],
 )
 def test_workflow_state_rejects_invalid_stored_segmentations(segmentations: object) -> None:
-    # Given a schema 4 record with invalid segmentations
-    stored = _state(ConfirmedMappingChoices.from_raw({}, {}, {})).to_store()
-    stored["segmentations"] = segmentations
+    # Given a schema 4 record with invalid or empty segmentations
+    stored = _v4_payload(segmentations)
 
     # When it is loaded
     # Then it is a schema error
@@ -323,8 +350,7 @@ def test_workflow_state_rejects_invalid_stored_segmentations(segmentations: obje
 
 def test_workflow_state_v3_cannot_carry_segmentations() -> None:
     # Given a schema 3 record that has a segmentations field
-    stored = _state(ConfirmedMappingChoices.from_raw({}, {}, {})).to_store()
-    stored["schema_version"] = 3
+    stored = {**_state(ConfirmedMappingChoices.from_raw({}, {}, {_SOURCE: _spec()})).to_store(), "schema_version": 3}
 
     # When it is loaded
     # Then it is a schema error

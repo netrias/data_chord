@@ -24,7 +24,10 @@ durable form that later stages read, and an audit link back to their source.
    `src/domain/segmentation.py` builds or parses this form.
 
 2. **Plan.** `WorkflowState` schema 4 stores `segmentations`, keyed by source
-   column key. Schema 3 states load with no segmentations and save as schema 4.
+   column key. A plan without segmentations is still written as schema 3 with
+   no `segmentations` key, so a release that predates segmentation can read it
+   after a rollback. Schema 4 is written only when there is at least one
+   segmentation, and a schema 4 record must have one.
    `ConfirmedMappingChoices.effective_overrides()` and `effective_renames()`
    skip each segmented source column and add each derived column with its
    part's CDE and output name. Everything downstream (`apply_choices`,
@@ -64,7 +67,10 @@ durable form that later stages read, and an audit link back to their source.
 
 ## Consequences
 
-- Workflows without segmentations read and write exactly what they did before.
+- Workflows without segmentations write the same schema 3 plan as before, so a
+  rollback can read them. A rollback cannot read a schema 4 plan; that workflow
+  fails with the unknown-schema error until it is re-saved without
+  segmentations.
 - A key is not a position. Code that reads a harmonized output file must take
   column keys from the harmonized dataset, not from the file's positions.
 - Position fields in responses are output positions, not upload positions.

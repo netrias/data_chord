@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Final
+from typing import Final, cast
 
 from src.domain.column_cde_map import ColumnCdeOverrides
 from src.domain.column_renames import ColumnRenameSet
@@ -21,10 +21,13 @@ from src.domain.segmentation import (
     SegmentPart,
 )
 
-# Schema 4 adds segmentations. Schema 3 has none and still loads.
-_CURRENT_SCHEMA_VERSION: Final = 4
+# Schema 4 adds segmentations. A plan without segmentations is still written
+# as schema 3, so a release that predates segmentation can read it after a rollback.
+_SCHEMA_VERSION_WITH_SEGMENTATIONS: Final = 4
 _SCHEMA_VERSION_WITHOUT_SEGMENTATIONS: Final = 3
-_SUPPORTED_SCHEMA_VERSIONS: Final = frozenset({_SCHEMA_VERSION_WITHOUT_SEGMENTATIONS, _CURRENT_SCHEMA_VERSION})
+_SUPPORTED_SCHEMA_VERSIONS: Final = frozenset(
+    {_SCHEMA_VERSION_WITHOUT_SEGMENTATIONS, _SCHEMA_VERSION_WITH_SEGMENTATIONS}
+)
 _FIELD_SCHEMA_VERSION: Final = "schema_version"
 
 _FIELD_FILE_ID: Final = "file_id"
@@ -113,13 +116,15 @@ class ConfirmedMappingChoices:
             raise WorkflowStateSchemaError("workflow state has invalid mapping choices") from exc
 
     def to_store(self) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             _FIELD_MANUAL_OVERRIDES: self.column_overrides.to_strings(),
             _FIELD_COLUMN_RENAMES: self.column_renames.to_strings(),
-            _FIELD_SEGMENTATIONS: {
-                str(source_key): _segmentation_to_store(spec) for source_key, spec in self.segmentations.items()
-            },
         }
+        if self.segmentations:
+            payload[_FIELD_SEGMENTATIONS] = {
+                str(source_key): _segmentation_to_store(spec) for source_key, spec in self.segmentations.items()
+            }
+        return payload
 
 
 @dataclass(frozen=True)
@@ -167,8 +172,11 @@ class WorkflowState:
         )
 
     def to_store(self) -> dict[str, object]:
+        segmented = self.mapping_choices is not None and bool(self.mapping_choices.segmentations)
         payload: dict[str, object] = {
-            _FIELD_SCHEMA_VERSION: _CURRENT_SCHEMA_VERSION,
+            _FIELD_SCHEMA_VERSION: (
+                _SCHEMA_VERSION_WITH_SEGMENTATIONS if segmented else _SCHEMA_VERSION_WITHOUT_SEGMENTATIONS
+            ),
             _FIELD_FILE_ID: self.file_id,
             _FIELD_DATA_MODEL_KEY: self.data_model_version.data_model_key,
             _FIELD_EXTERNAL_VERSION_NUMBER: self.data_model_version.external_version_number,
@@ -260,7 +268,7 @@ def _segmentations_from_store(
             raise WorkflowStateSchemaError("workflow state schema 3 cannot have segmentations")
         return {}
     raw = payload.get(_FIELD_SEGMENTATIONS)
-    if not isinstance(raw, Mapping):
+    if not isinstance(raw, Mapping) or not raw:
         raise WorkflowStateSchemaError("workflow state has invalid segmentations")
     try:
         return {
@@ -317,18 +325,13 @@ def _example_from_store(raw: object) -> SegmentationExample:
 def _mapping(value: object) -> Mapping[object, object]:
     if not isinstance(value, Mapping):
         raise ValueError("expected an object")
-    copied: dict[object, object] = {}
-    for key, item in value.items():
-        copied[key] = item
-    return copied
+    return cast("Mapping[object, object]", value)
 
 
 def _list(value: object) -> list[object]:
     if not isinstance(value, list):
         raise ValueError("expected a list")
-    items: list[object] = []
-    items.extend(value)
-    return items
+    return cast("list[object]", value)
 
 
 def _text(value: object) -> str:
