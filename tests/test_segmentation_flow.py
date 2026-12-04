@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
@@ -27,6 +28,7 @@ from src.domain.segmentation import (
     SegmentationError,
     SegmentationResult,
     SegmentationSpec,
+    Segmenter,
     SegmentLetter,
     SegmentPart,
 )
@@ -109,6 +111,29 @@ class _RecordingSegmenter:
         return await FakeSegmenter().segment(spec, distinct_values)
 
 
+class _FixedSegmenter:
+    """Return the same parts whatever it is asked, to prove results are checked."""
+
+    def __init__(self, parts_by_value: dict[str, dict[SegmentLetter, str]]) -> None:
+        self._parts_by_value = parts_by_value
+
+    async def segment(self, spec: SegmentationSpec, distinct_values: tuple[str, ...]) -> SegmentationResult:
+        return SegmentationResult(self._parts_by_value)
+
+
+class _BlockingSegmenter:
+    """Hold the worker inside segmentation until the test releases it."""
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def segment(self, spec: SegmentationSpec, distinct_values: tuple[str, ...]) -> SegmentationResult:
+        self.started.set()
+        await asyncio.wait_for(self.release.wait(), timeout=3)
+        return await FakeSegmenter().segment(spec, distinct_values)
+
+
 @pytest.fixture
 def segmentation_model(app_client: AsyncClient) -> None:
     """Add two PV CDEs for the parts and one pass-through CDE to the test model."""
@@ -132,14 +157,14 @@ def segmentation_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATA_CHORD_SEGMENTATION_ENABLED", "true")
 
 
-def _install(monkeypatch: pytest.MonkeyPatch, segmenter: _RecordingSegmenter, provider: _Provider) -> None:
+def _install(monkeypatch: pytest.MonkeyPatch, segmenter: Segmenter, provider: _Provider) -> None:
     monkeypatch.setattr(deps, "_harmonize_service", FileHarmonizationService(provider))
     monkeypatch.setattr(deps, "_segmenter", segmenter)
     monkeypatch.setattr(deps, "_harmonization_job_service", None)
 
 
-async def _analyzed(client: AsyncClient) -> DatasetWorkflowId:
-    file_id = await upload_content(client, _SOURCE_CSV, "stages.csv")
+async def _analyzed(client: AsyncClient, content: bytes = _SOURCE_CSV) -> DatasetWorkflowId:
+    file_id = await upload_content(client, content, "stages.csv")
     analyzed = await client.post(
         "/stage-1/analyze",
         json={
@@ -430,6 +455,125 @@ async def test_segmenter_failure_fails_the_job_with_a_safe_message(
     storage, user = deps.get_workflow_storage(), deps.get_user_context()
     assert storage.artifact_version(user, file_id, WorkflowFile.SEGMENTED_DATASET) is None
     assert storage.artifact_version(user, file_id, WorkflowFile.HARMONIZED_OUTPUT) is None
+
+
+@pytest.mark.parametrize(
+    "parts_by_value",
+    [
+        {value: {SegmentLetter.A: "IIIA", SegmentLetter.C: "x"} for value in ("IIIA (AJCC 8)", "IV (AJCC 7)", "iv")},
+        {"IIIA (AJCC 8)": {SegmentLetter.A: "IIIA"}},
+    ],
+    ids=["unknown-letter", "missing-value"],
+)
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_segmenter_result_that_does_not_fit_fails_the_job(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch, parts_by_value: dict[str, dict[SegmentLetter, str]],
+) -> None:
+    # Given a saved segmentation and a segmenter whose result does not fit it
+    provider = _Provider()
+    _install(monkeypatch, _FixedSegmenter(parts_by_value), provider)
+    file_id = await _analyzed(app_client)
+    assert (await _save_choices(app_client, file_id, {"col_0001": _segmentation()})).status_code == 200
+
+    # When Stage 3 runs
+    job = await _harmonized(app_client, file_id)
+
+    # Then the job failed with the generic safe message, and nothing was harmonized or published
+    assert (job["status"], job["detail"]) == ("failed", "Harmonization failed. Please retry.")
+    assert provider.requests == []
+    storage, user = deps.get_workflow_storage(), deps.get_user_context()
+    assert storage.artifact_version(user, file_id, WorkflowFile.SEGMENTED_DATASET) is None
+    assert storage.artifact_version(user, file_id, WorkflowFile.HARMONIZED_OUTPUT) is None
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_whitespace_only_source_cell_is_not_segmented(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given a stage column with a whitespace-only cell
+    segmenter = _RecordingSegmenter()
+    _install(monkeypatch, segmenter, _Provider())
+    file_id = await _analyzed(app_client, b"id,stage,site\n1,IIIA (AJCC 8),Lung\n2,   ,Breast\n")
+    assert (await _save_choices(app_client, file_id, {"col_0001": _segmentation()})).status_code == 200
+
+    # When Stage 3 harmonizes the plan
+    assert (await _harmonized(app_client, file_id))["status"] == "succeeded"
+
+    # Then the segmenter never saw that cell, and its derived cells are empty
+    assert segmenter.calls == [("col_0001", ("IIIA (AJCC 8)",))]
+    storage, user = deps.get_workflow_storage(), deps.get_user_context()
+    segmented = read_review_dataset(storage, user, _stored_state(file_id), Path("unused-upload.csv"))
+    assert segmented.rows == [["1", "IIIA", "AJCC 8", "Lung"], ["2", "", "", "Breast"]]
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_superseded_worker_cannot_publish_the_segmented_dataset(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given a Stage 3 worker held inside segmentation
+    segmenter = _BlockingSegmenter()
+    _install(monkeypatch, segmenter, _Provider())
+    file_id = await _analyzed(app_client)
+    assert (await _save_choices(app_client, file_id, {"col_0001": _segmentation()})).status_code == 200
+    accepted = await app_client.post("/stage-3/harmonize", json={"file_id": file_id})
+    assert accepted.status_code == 200, accepted.text
+    await asyncio.wait_for(segmenter.started.wait(), timeout=3)
+
+    # When the curator saves a different plan, and then the worker continues
+    edited = _segmentation(parts=[
+        {"letter": "A", "cde_key": "tumor_stage", "output_name": "Tumor Stage"},
+        {"letter": "B", "cde_key": "staging_system", "output_name": "System"},
+    ])
+    assert (await _save_choices(app_client, file_id, {"col_0001": edited})).status_code == 200
+    segmenter.release.set()
+    job = await _wait_for_stage_three_job(app_client, accepted.json()["job_id"], file_id)
+
+    # Then the old worker fails, and neither the segmented dataset nor the output is published
+    assert job["status"] == "failed"
+    storage, user = deps.get_workflow_storage(), deps.get_user_context()
+    assert storage.artifact_version(user, file_id, WorkflowFile.SEGMENTED_DATASET) is None
+    assert storage.artifact_version(user, file_id, WorkflowFile.HARMONIZED_OUTPUT) is None
+
+
+@pytest.mark.usefixtures("segmentation_model")
+async def test_plan_stored_as_schema_3_by_an_older_release_harmonizes_as_before(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given an analyzed upload whose plan is a schema 3 record as the release before segmentation wrote it
+    segmenter, provider = _RecordingSegmenter(), _Provider()
+    _install(monkeypatch, segmenter, provider)
+    file_id = await _analyzed(app_client)
+    storage, user = deps.get_workflow_storage(), deps.get_user_context()
+    stored = storage.read_json(user, file_id, WorkflowFile.WORKFLOW_STATE)
+    assert stored is not None and isinstance(stored.data, dict)
+    assert stored.data["schema_version"] == 3
+    storage.write_json(
+        user, file_id, WorkflowFile.WORKFLOW_STATE,
+        {
+            **stored.data,
+            "manual_overrides": {"col_0000": None, "col_0001": "tumor_stage", "col_0002": None},
+            "column_renames": {"col_0001": "Stage"},
+        },
+        expected_version=stored.version,
+    )
+
+    # When Stage 3 harmonizes it and Stage 5 exports
+    assert (await _harmonized(app_client, file_id))["status"] == "succeeded"
+    download = await app_client.post("/stage-5/download", json={"file_id": file_id})
+    assert download.status_code == 200, download.text
+
+    # Then nothing is segmented, and the output is the unsegmented harmonized table
+    assert segmenter.calls == []
+    assert storage.artifact_version(user, file_id, WorkflowFile.SEGMENTED_DATASET) is None
+    with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+        name = next(n for n in archive.namelist() if n.endswith(".csv"))
+        table = list(csv.reader(io.StringIO(archive.read(name).decode())))
+    assert table == [
+        ["id", "Stage", "site"],
+        ["1", "IIIA (AJCC 8)", "Lung"], ["2", "IV (AJCC 7)", "Breast"],
+        ["3", "IIIA (AJCC 8)", "Lung"], ["4", "IV", "Heart"],
+    ]
+    assert _stored_state(file_id).to_store()["schema_version"] == 3
 
 
 @pytest.mark.usefixtures("segmentation_model", "segmentation_on")
