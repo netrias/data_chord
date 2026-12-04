@@ -19,7 +19,7 @@ const zipEntry = (zip, suffix) => {
 const csvTable = (content) => content.trim().split(/\r?\n/).map((line) => line.split(','));
 
 test('segmentation: split a column in Stage 2, review a derived cell, and download', async ({ page }) => {
-  // Given: an analyzed upload whose tumor_stage column holds a stage and a staging system.
+  // Given: an analyzed upload whose tumor_stage column, between record_id and site, holds a stage and a staging system.
   const fileId = await uploadAndAnalyzeReal(page, fileFixture('tumor-stage.csv'));
   const sourceRow = page.locator('#mappingRows .mapping-row[data-key="col_0001"]');
   await expect(sourceRow.locator('[data-segment]')).toHaveText('Segment');
@@ -28,6 +28,21 @@ test('segmentation: split a column in Stage 2, review a derived cell, and downlo
   await sourceRow.locator('[data-segment]').click();
   const dialog = page.locator('.seg-dialog');
   await expect(dialog.locator('.seg-frame-title')).toHaveText('Example');
+
+  // Then: the dialog is a browser modal, so the page behind it is inert, and a backdrop click does not close it.
+  expect(await dialog.evaluate((element) => element.matches(':modal'))).toBe(true);
+  await page.mouse.click(4, 4);
+  await expect(dialog).toBeVisible();
+  // Tab never reaches the page behind; past the last control, focus may leave for the browser's own UI.
+  const focusedOutside = [];
+  for (let presses = 0; presses < 12; presses += 1) {
+    await page.keyboard.press('Tab');
+    focusedOutside.push(await dialog.evaluate((element) => {
+      const focused = document.activeElement;
+      return focused !== document.body && !element.contains(focused);
+    }));
+  }
+  expect(focusedOutside).toEqual(Array(12).fill(false));
   const check = dialog.locator('[data-seg="check"]');
   await expect(check).toBeDisabled();
   await expect(check).toHaveAttribute('title', 'Pick a CDE for each slot');
@@ -61,6 +76,15 @@ test('segmentation: split a column in Stage 2, review a derived cell, and downlo
   await systemCell.fill('8th');
   await dialog.locator('.seg-fix-wrap[data-row="r0"] [data-seg="pick-option"]', { hasText: 'AJCC 8th edition' }).click();
   await expect(systemCell).toHaveValue('AJCC 8th edition');
+
+  // And: adds an example for the value the check did not sample.
+  await dialog.locator('[data-seg="add-example"]').click();
+  const exampleValue = dialog.locator('.seg-fix-wrap[data-row="a0"][data-field="__value__"]');
+  await expect(exampleValue.locator('[data-seg="pick-option"]')).toHaveText(['IIB (AJCC 8)']);
+  await exampleValue.locator('[data-seg="pick-option"]').click();
+  await dialog.locator('.seg-fix-wrap[data-row="a0"][data-field="clinical_tumor_stage"] input').fill('IIB');
+  await dialog.locator('.seg-fix-wrap[data-row="a0"][data-field="staging_system"] input').fill('AJCC 8th edition');
+  await dialog.locator('[data-seg="end-fix"]').click();
   await dialog.locator('[data-seg="apply"]').click();
 
   // Then: the source row shows as segmented, with its derived columns nested under it.
@@ -90,7 +114,10 @@ test('segmentation: split a column in Stage 2, review a derived cell, and downlo
         { letter: 'A', cde_key: 'clinical_tumor_stage', output_name: 'clinical_tumor_stage' },
         { letter: 'B', cde_key: 'staging_system', output_name: 'staging_system' },
       ],
-      examples: [{ source_value: 'IIIA (AJCC 8)', parts: { A: 'IIIA', B: 'AJCC 8th edition' } }],
+      examples: [
+        { source_value: 'IIIA (AJCC 8)', parts: { A: 'IIIA', B: 'AJCC 8th edition' } },
+        { source_value: 'IIB (AJCC 8)', parts: { A: 'IIB', B: 'AJCC 8th edition' } },
+      ],
     },
   });
   await expect(page.locator('#reviewButton')).toBeEnabled({ timeout: 15_000 });
@@ -123,17 +150,21 @@ test('segmentation: split a column in Stage 2, review a derived cell, and downlo
   expect(download.ok()).toBeTruthy();
   const zip = new AdmZip(Buffer.from(await download.body()));
 
-  // Then: the derived columns replace the source column, with the fix and the override.
+  // Then: the derived columns replace the source column in place, with the fix, the example, and the override.
   expect(csvTable(zipEntry(zip, '.csv'))).toEqual([
-    ['record_id', 'clinical_tumor_stage', 'staging_system'],
-    ['R-1', 'IIIA', 'AJCC 8th edition'],
-    ['R-2', 'IV', 'AJCC 7th edition'],
-    ['R-3', 'IIIA', 'AJCC 8th edition'],
-    ['R-4', 'IV', ''],
+    ['record_id', 'clinical_tumor_stage', 'staging_system', 'site'],
+    ['R-1', 'IIIA', 'AJCC 8th edition', 'Lung'],
+    ['R-2', 'IV', 'AJCC 7th edition', 'Breast'],
+    ['R-3', 'IIIA', 'AJCC 8th edition', 'Lung'],
+    ['R-4', 'IV', '', 'Heart'],
+    ['R-5', 'IIB', 'AJCC 8th edition', 'Skin'],
   ]);
 
-  // And: the mapping audit links each derived column to its source.
+  // And: the mapping audit records the dropped source column, and links each derived column to it.
   const audit = JSON.parse(zipEntry(zip, '_cde_mapping.json'));
+  const source = audit.mappings.find((entry) => entry.column_key === 'col_0001');
+  expect([source.mapping_source, source.output_column_name ?? null, source.cde_key ?? null, source.source_column_key ?? null])
+    .toEqual(['segmented', null, null, null]);
   const derived = audit.mappings
     .filter((entry) => entry.source_column_key)
     .map((entry) => [entry.column_key, entry.source_column_key, entry.cde_key, entry.mapping_source]);
@@ -169,6 +200,6 @@ test('segmentation: the Stage 2 page has no Segment button when the flag is off'
   await uploadAndAnalyzeReal(page, fileFixture('tumor-stage.csv'));
 
   // Then: the column rows render, and none has a Segment button.
-  await expect(page.locator('#mappingRows .mapping-row')).toHaveCount(2);
+  await expect(page.locator('#mappingRows .mapping-row')).toHaveCount(3);
   await expect(page.locator('[data-segment]')).toHaveCount(0);
 });

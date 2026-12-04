@@ -1,5 +1,6 @@
-record_id,tumor_stage
-R-1,IIIA (AJCC 8)
-R-2,IV (AJCC 7)
-R-3,IIIA (AJCC 8)
-R-4,IV
+record_id,tumor_stage,site
+R-1,IIIA (AJCC 8),Lung
+R-2,IV (AJCC 7),Breast
+R-3,IIIA (AJCC 8),Lung
+R-4,IV,Heart
+R-5,IIB (AJCC 8),Skin
