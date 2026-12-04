@@ -994,7 +994,7 @@ async def test_stage3_harmonize_uses_stored_selection(
         json={"file_id": file_id, "row_indices": [0]},
     )
     assert context_response.status_code == 200
-    assert context_response.json() == {"headers": ["diagnosis"], "rows": [["Lung"]]}
+    assert context_response.json() == {"headers": ["diagnosis"], "column_keys": ["col_0000"], "rows": [["Lung"]]}
 
 
 async def _completed_second_sheet_job(

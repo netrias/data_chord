@@ -163,7 +163,11 @@ def build_row_context(
         for index in row_indices
         if 0 <= index < len(dataset.rows)
     ]
-    response = RowContextResponse(headers=dataset.headers, rows=selected_rows)
+    response = RowContextResponse(
+        headers=dataset.headers,
+        column_keys=[column.key for column in dataset.columns],
+        rows=selected_rows,
+    )
     ready.require_unchanged(workflow_storage, user)
     return response
 

@@ -16,7 +16,7 @@ const MAX_ROWS_PER_REQUEST = 10000;
  * @param {string} fileId
  * @param {number[]} rowIndices - 0-based row indices
  * @param {AbortSignal} signal
- * @returns {Promise<{headers: string[], rows: string[][]}>}
+ * @returns {Promise<{headers: string[], column_keys: string[], rows: string[][]}>}
  */
 async function _fetchRowContext(fileId, rowIndices, signal) {
   const response = await fetch('/stage-4/row-context', {
@@ -39,7 +39,7 @@ async function _fetchRowContext(fileId, rowIndices, signal) {
  * @param {number[]} rowIndices
  * @param {Function} onProgress - Called with (loadedCount, totalCount) during loading
  * @param {AbortSignal} signal
- * @returns {Promise<{headers: string[], rows: string[][]}>}
+ * @returns {Promise<{headers: string[], column_keys: string[], rows: string[][]}>}
  */
 async function _fetchAllRowsChunked(fileId, rowIndices, onProgress, signal) {
   const totalRows = rowIndices.length;
@@ -51,6 +51,7 @@ async function _fetchAllRowsChunked(fileId, rowIndices, onProgress, signal) {
   // Fetch in chunks
   let allRows = [];
   let headers = [];
+  let columnKeys = [];
 
   for (let i = 0; i < totalRows; i += MAX_ROWS_PER_REQUEST) {
     const chunkIndices = rowIndices.slice(i, i + MAX_ROWS_PER_REQUEST);
@@ -58,6 +59,7 @@ async function _fetchAllRowsChunked(fileId, rowIndices, onProgress, signal) {
 
     if (i === 0) {
       headers = data.headers;
+      columnKeys = data.column_keys;
     }
     allRows.push(...data.rows);
 
@@ -66,34 +68,17 @@ async function _fetchAllRowsChunked(fileId, rowIndices, onProgress, signal) {
     }
   }
 
-  return { headers, rows: allRows };
-}
-
-/**
- * Strip BOM and whitespace for header matching.
- * CSV headers often have invisible BOM characters from Excel exports that would
- * otherwise cause column highlighting to fail silently.
- */
-function _normalizeForComparison(str) {
-  return str.replace(/^\uFEFF/, '').trim();
-}
-
-function _columnIndexFromKey(columnKey) {
-  const match = /^col_(\d+)$/.exec(columnKey);
-  if (!match) return null;
-  return Number.parseInt(match[1], 10);
+  return { headers, column_keys: columnKeys, rows: allRows };
 }
 
 /**
  * Build the table header row HTML.
+ * @param {string[]} headers
+ * @param {number} targetIndex - Highlighted column position, or -1 for none
  */
-function _buildTableHeader(headers, columnKey) {
-  const normalizedColumnKey = _normalizeForComparison(columnKey);
-  const targetIndex = _columnIndexFromKey(columnKey);
+function _buildTableHeader(headers, targetIndex) {
   const headerCells = headers.map((h, idx) => {
-    const isHighlight = targetIndex === null
-      ? _normalizeForComparison(h) === normalizedColumnKey
-      : idx === targetIndex;
+    const isHighlight = idx === targetIndex;
     const classes = isHighlight ? 'row-context-highlight' : '';
     const dataAttr = isHighlight ? ' data-target-column="true"' : '';
     return `<th class="${classes}"${dataAttr}>${escapeHtml(h)}</th>`;
@@ -106,18 +91,12 @@ function _buildTableHeader(headers, columnKey) {
  * Build one table row on demand for the virtual table.
  * @returns {(index: number) => string}
  */
-function _createTableRowRenderer(rows, rowIndices, headers, columnKey) {
-  const normalizedColumnKey = _normalizeForComparison(columnKey);
-  const targetIndex = _columnIndexFromKey(columnKey);
-  const highlightColIdx = targetIndex === null
-    ? headers.findIndex((h) => _normalizeForComparison(h) === normalizedColumnKey)
-    : targetIndex;
-
+function _createTableRowRenderer(rows, rowIndices, targetIndex) {
   return (index) => {
     const row = rows[index];
     const excelRowNum = toExcelRowNumber(rowIndices[index] + 1);
     const cells = row.map((value, colIdx) => {
-      const highlightClass = colIdx === highlightColIdx ? ' class="row-context-highlight"' : '';
+      const highlightClass = colIdx === targetIndex ? ' class="row-context-highlight"' : '';
       return `<td${highlightClass}>${escapeHtml(value)}</td>`;
     });
     return `<tr><td>${excelRowNum}</td>${cells.join('')}</tr>`;
@@ -169,6 +148,7 @@ function _buildDialogHTML(params) {
     term,
     columnKey,
     headers,
+    targetIndex,
     displayedRowCount,
     mode,
     filteredCount,
@@ -189,7 +169,7 @@ function _buildDialogHTML(params) {
       </div>
       <div id="rowContextScrollArea" class="row-context-table-wrapper" tabindex="0" aria-label="Scrollable row context">
         <table class="row-context-table" aria-rowcount="${displayedRowCount + 1}">
-          <thead class="row-context-thead">${_buildTableHeader(headers, columnKey)}</thead>
+          <thead class="row-context-thead">${_buildTableHeader(headers, targetIndex)}</thead>
           <tbody id="rowContextContentArea" class="virtual-table-content">
             <tr class="virtual-table-no-data">
               <td colspan="${headers.length + 1}">Loading...</td>
@@ -328,7 +308,7 @@ function _attachToggleHandler(dialog, onModeChange) {
  * Show the row context popup with virtualized rendering.
  * @param {Object} params
  * @param {string} params.term - The original value being reviewed
- * @param {string} params.columnKey - Raw column name from spreadsheet
+ * @param {string} params.columnKey - Stable column key; the server lists the key of each context column
  * @param {number[]} params.rowIndices - Complete 0-based row indices where term appears
  * @param {string} params.fileId - File ID for fetching context
  * @param {number} [params.totalOriginalRows] - Total rows in original spreadsheet
@@ -408,12 +388,14 @@ export async function showRowContextPopup({ term, columnKey, rowIndices, fileId,
         fetchController.signal,
       );
       if (closed || activeFetch !== fetchController) return;
+      const targetIndex = data.column_keys.indexOf(columnKey);
 
       // Build dialog structure
       dialog.innerHTML = _buildDialogHTML({
         term,
         columnKey,
         headers: data.headers,
+        targetIndex,
         displayedRowCount,
         mode,
         filteredCount: rowIndices.length,
@@ -438,7 +420,7 @@ export async function showRowContextPopup({ term, columnKey, rowIndices, fileId,
         scrollElement,
         contentElement,
         rowCount: data.rows.length,
-        renderRow: _createTableRowRenderer(data.rows, currentIndices, data.headers, columnKey),
+        renderRow: _createTableRowRenderer(data.rows, currentIndices, targetIndex),
         columnCount: data.headers.length + 1,
       });
       activeFetch = null;

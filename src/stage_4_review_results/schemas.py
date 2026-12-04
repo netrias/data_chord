@@ -90,9 +90,13 @@ class RowContextRequest(BaseModel):
 
 
 class RowContextResponse(BaseModel):
-    """Original spreadsheet rows with all columns for context display."""
+    """Original spreadsheet rows with all columns for context display.
+
+    `column_keys[i]` identifies the column shown under `headers[i]`.
+    """
 
     headers: list[str]
+    column_keys: list[str]
     rows: list[list[str]]
 
 

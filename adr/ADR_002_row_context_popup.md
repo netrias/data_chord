@@ -28,9 +28,13 @@ POST /stage-4/row-context
 Response:
 {
   "headers": ["col1", "col2", ...],
+  "column_keys": ["col_0000", "col_0001", ...],
   "rows": [["val1", "val2", ...], ...]
 }
 ```
+
+`column_keys[i]` is the stable key of the column under `headers[i]`. The popup
+highlights the column whose key matches the reviewed column's key.
 
 **Why on-demand**: Loading all original rows into the review state would significantly increase payload size and memory usage. Most users only inspect a few entries, so lazy loading is more efficient.
 
