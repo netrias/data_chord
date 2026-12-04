@@ -27,6 +27,7 @@ from src.shared.model_recovery import model_recovery_path, retired_model_respons
 
 from .schemas import (
     ColumnDetailResponse,
+    PermissibleValuesResponse,
     SaveMappingChoicesRequest,
     SaveMappingChoicesResponse,
     SegmentationCheckRequest,
@@ -36,9 +37,11 @@ from .use_cases import (
     ColumnDetailNotFound,
     MappingWorkflowStateConflictError,
     MappingWorkflowStateNotFoundError,
+    PermissibleValuesNotFound,
     SegmentationDisabledError,
     check_segmentation,
     compute_column_detail,
+    load_permissible_values,
     save_confirmed_mapping_choices,
 )
 
@@ -164,6 +167,41 @@ async def get_column_detail(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
+        ) from exc
+
+
+@stage_two_router.get(
+    "/stage-2/permissible-values/{file_id}/{cde_key}",
+    response_model=PermissibleValuesResponse,
+    name="stage_two_permissible_values",
+)
+async def get_permissible_values(
+    request: Request,
+    file_id: Annotated[DatasetWorkflowIdField, Path()],
+    cde_key: Annotated[str, Path(min_length=1)],
+) -> PermissibleValuesResponse | Response:
+    """One PV CDE's permissible values, for the segmentation dialog. The upload is not read."""
+    try:
+        return await load_permissible_values(
+            dependencies.get_workflow_storage(),
+            dependencies.get_user_context(),
+            file_id,
+            cde_key,
+            dependencies.get_reference_data_repository(),
+        )
+    except ReferenceModelNotFoundError:
+        return retired_model_response(model_recovery_path(request, file_id))
+    except ReferenceDataError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Reference data is currently unavailable. Please try again later.",
+        ) from exc
+    except (MappingWorkflowStateNotFoundError, PermissibleValuesNotFound) as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Permissible values not found.") from exc
+    except MappingWorkflowStateConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Workflow state changed. Please refresh and try again.",
         ) from exc
 
 

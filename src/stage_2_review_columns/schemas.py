@@ -36,6 +36,13 @@ class ColumnDetailResponse(BaseModel):
     selected_pvs: list[str] | None = None
 
 
+class PermissibleValuesResponse(BaseModel):
+    """One PV CDE's permissible values, sorted for display."""
+
+    cde_key: str
+    permissible_values: list[str]
+
+
 class SegmentationCheckRequest(BaseModel):
     """Try a draft segmentation on a few of the column's values. Nothing is saved.
 

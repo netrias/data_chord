@@ -43,6 +43,7 @@ from src.storage import UploadStorage, UserContext, WorkflowStorage
 
 from .schemas import (
     ColumnDetailResponse,
+    PermissibleValuesResponse,
     SaveMappingChoicesRequest,
     SaveMappingChoicesResponse,
     SegmentationCheckRequest,
@@ -63,6 +64,10 @@ class MappingWorkflowStateNotFoundError(Exception):
 
 class MappingWorkflowStateConflictError(Exception):
     """Raised when Stage 2 choices race with another workflow state update."""
+
+
+class PermissibleValuesNotFound(Exception):
+    """Raised when the workflow's model has no PV CDE with the requested key."""
 
 
 class SegmentationDisabledError(Exception):
@@ -121,6 +126,22 @@ async def compute_column_detail(
         cde_types=catalog.cde_types,
         selected_pvs=_selected_pvs(selected_cde_key, catalog.catalog, catalog.pv_sets),
     )
+
+
+async def load_permissible_values(
+    workflow_storage: WorkflowStorage,
+    user: UserContext,
+    file_id: str,
+    cde_key: str,
+    reference_repository: ReferenceDataRepository,
+) -> PermissibleValuesResponse:
+    """One CDE's permissible values from the workflow's reference model. It does not read the upload."""
+    loaded = _load_state_for_segmentation(workflow_storage, user, file_id)
+    model = await run_in_threadpool(reference_repository.load_model, loaded.state.data_model_version)
+    pvs = _selected_pvs(cde_key, model.catalog, model.pvs)
+    if pvs is None:
+        raise PermissibleValuesNotFound(cde_key)
+    return PermissibleValuesResponse(cde_key=cde_key, permissible_values=pvs)
 
 
 async def save_confirmed_mapping_choices(
@@ -305,8 +326,10 @@ __all__ = [
     "ColumnDetailNotFound",
     "MappingWorkflowStateConflictError",
     "MappingWorkflowStateNotFoundError",
+    "PermissibleValuesNotFound",
     "SegmentationDisabledError",
     "check_segmentation",
     "compute_column_detail",
+    "load_permissible_values",
     "save_confirmed_mapping_choices",
 ]

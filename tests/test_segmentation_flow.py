@@ -948,3 +948,72 @@ async def test_stage_two_page_offers_segmentation_only_when_enabled(
     assert f"segmentationEnabled: {json.dumps(enabled)}," in response.text
     assert ("segment_dialog.css" in response.text) is enabled
     assert ("mapping-list--segmentable" in response.text) is enabled
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_check_rejects_another_users_workflow(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given an analyzed upload owned by the default user
+    segmenter = _SpecRecordingSegmenter()
+    monkeypatch.setattr(deps, "_segmenter", segmenter)
+    file_id = await _analyzed(app_client, _CHECK_CSV)
+
+    # When another user checks a draft for that file_id
+    response = await app_client.post(
+        "/stage-2/segmentation/check",
+        json={"file_id": file_id, "source_column_key": "col_0001", "parts": _CHECK_PARTS},
+        headers={"X-Data-Chord-User-ID": "different-user"},
+    )
+
+    # Then access is denied and the segmenter is not called
+    assert (response.status_code, response.text) == (403, "Forbidden")
+    assert segmenter.calls == []
+
+
+@pytest.mark.usefixtures("segmentation_model")
+async def test_permissible_values_come_from_the_reference_model_without_reading_the_upload(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given an analyzed upload, and an upload reader that must not be used
+    file_id = await _analyzed(app_client)
+    upload_reader = Mock(side_effect=AssertionError("the upload was read"))
+    monkeypatch.setattr("src.stage_2_review_columns.use_cases.open_upload_artifact", upload_reader)
+
+    # When the dialog asks for a PV CDE's permissible values
+    response = await app_client.get(f"/stage-2/permissible-values/{file_id}/staging_system")
+
+    # Then the values are sorted, and the upload was not read
+    assert response.status_code == 200, response.text
+    assert response.json() == {"cde_key": "staging_system", "permissible_values": ["AJCC 7", "AJCC 8"]}
+    assert upload_reader.call_count == 0
+
+
+@pytest.mark.parametrize("cde_key", ["free_text", "not_a_cde"], ids=["pass-through-cde", "unknown-cde"])
+@pytest.mark.usefixtures("segmentation_model")
+async def test_permissible_values_are_not_found_for_a_cde_without_them(
+    app_client: AsyncClient, cde_key: str,
+) -> None:
+    # Given an analyzed upload
+    file_id = await _analyzed(app_client)
+
+    # When the dialog asks for the values of a CDE that has none
+    response = await app_client.get(f"/stage-2/permissible-values/{file_id}/{cde_key}")
+
+    # Then the response is not found
+    assert (response.status_code, response.json()["detail"]) == (404, GENERIC_API_ERROR_DETAIL)
+
+
+@pytest.mark.usefixtures("segmentation_model")
+async def test_permissible_values_reject_another_users_workflow(app_client: AsyncClient) -> None:
+    # Given an analyzed upload owned by the default user
+    file_id = await _analyzed(app_client)
+
+    # When another user asks for permissible values through that file_id
+    response = await app_client.get(
+        f"/stage-2/permissible-values/{file_id}/staging_system",
+        headers={"X-Data-Chord-User-ID": "different-user"},
+    )
+
+    # Then access is denied
+    assert (response.status_code, response.text) == (403, "Forbidden")

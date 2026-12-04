@@ -69,6 +69,7 @@
         choicesEndpoint: {{ app_path_for(request, 'stage_two_save_mapping_choices') | tojson }},
         harmonizeEndpoint: {{ app_path_for(request, 'stage_three_harmonize') | tojson }},
         columnDetailBase: "/stage-2/column-detail",
+        permissibleValuesBase: "/stage-2/permissible-values",
         dataModelKey: "{{ default_data_model_key }}",
         externalVersionNumber: {{ default_external_version_number|tojson }},
         cdeCatalog: {{ cde_catalog | tojson }},
