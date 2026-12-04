@@ -473,3 +473,48 @@ def _segmented_fixture():
         rows=[[" x ", ""], ["y", "z"]],
         source_format=TabularFormat.CSV,
     )
+
+
+@pytest.mark.usefixtures("segmentation_model", "segmentation_on")
+async def test_segmented_workbook_exports_derived_columns_and_keeps_other_sheets(
+    app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given a workbook whose selected sheet has a stage column, and a second sheet
+    from openpyxl import load_workbook
+
+    from tests.conftest import TEST_XLSX_CONTENT_TYPE, create_xlsx_content
+
+    _install(monkeypatch, _RecordingSegmenter(), _Provider())
+    rows = [list(row) for row in csv.reader(io.StringIO(_SOURCE_CSV.decode()))]
+    content = create_xlsx_content({"Patients": rows, "Notes": [["keep"], ["me"]]})
+    file_id = await upload_content(app_client, content, "stages.xlsx", TEST_XLSX_CONTENT_TYPE)
+    analyzed = await app_client.post(
+        "/stage-1/analyze",
+        json={
+            "file_id": file_id, "data_model_key": TEST_TARGET_SCHEMA,
+            "external_version_number": TEST_TARGET_EXTERNAL_VERSION_NUMBER, "sheet_name": "Patients",
+        },
+    )
+    assert analyzed.status_code == 200, analyzed.text
+    assert (await _save_choices(app_client, file_id, {"col_0001": _segmentation()})).status_code == 200
+
+    # When Stage 3 harmonizes and Stage 5 exports
+    assert (await _harmonized(app_client, file_id))["status"] == "succeeded"
+    download = await app_client.post("/stage-5/download", json={"file_id": file_id})
+    assert download.status_code == 200, download.text
+
+    # Then the selected sheet has the derived columns in place, and the other sheet is kept
+    with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+        workbook_bytes = archive.read(next(n for n in archive.namelist() if n.endswith(".xlsx")))
+    workbook = load_workbook(io.BytesIO(workbook_bytes))
+    try:
+        patients = [[cell or "" for cell in row] for row in workbook["Patients"].iter_rows(values_only=True)]
+        notes = [list(row) for row in workbook["Notes"].iter_rows(values_only=True)]
+    finally:
+        workbook.close()
+    assert patients == [
+        ["id", "Stage", "System", "site"],
+        ["1", "IIIA", "AJCC 8", "Lung"], ["2", "IV", "AJCC 7", "Breast"],
+        ["3", "IIIA", "AJCC 8", "Lung"], ["4", "IV", "", "Heart"],
+    ]
+    assert notes == [["keep"], ["me"]]
