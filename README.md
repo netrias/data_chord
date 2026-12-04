@@ -178,6 +178,15 @@ After updating an existing checkout, run `just sync` to remove the former Python
 checker and its bundled Node from the environment; `uv run` alone can retain
 packages that are no longer declared.
 
+CI also runs Astral ty on `src/` and `backend/`. Run the same check locally with
+`just typecheck-ty`. Both warnings and errors fail the check.
+`ty-baseline.json` records existing diagnostics from the stricter rules.
+A baseline entry can also match a replacement diagnostic with the same rule
+and span shape in the same file. After fixing a baseline entry, run the check
+before refreshing with `uv run --frozen --all-extras ty check --update-baseline`.
+`unsound-return` flags code that returns a value with an unknown or dynamic
+type where the function promises a concrete type.
+
 From the repository root, install the locked Python and JavaScript dependencies
 and create your local configuration:
 
@@ -196,7 +205,8 @@ Run `just --list` to see all shortcuts. These are the main development checks:
 | `just js-test` | JavaScript unit tests |
 | `just lint` | Repository pre-commit checks |
 | `just complexity` | Application complexity, branches, and statements |
-| `just typecheck` | Python type check |
+| `just typecheck` | Python type check with Basedpyright |
+| `just typecheck-ty` | Python type check with Astral ty |
 | `npm run typecheck` | JavaScript and TypeScript type check |
 | `just test-e2e` | Local browser tests |
 | `just infra-test` | OpenTofu and deployment-script tests |

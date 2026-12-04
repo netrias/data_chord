@@ -10,14 +10,14 @@ import json
 import logging
 import re
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from types import TracebackType
-from typing import Final
+from typing import Final, override
 from uuid import uuid4
 
 from src.auth.programmatic import ProgrammaticIdentity
@@ -85,6 +85,7 @@ class WorkflowEvent:
 class JsonLogFormatter(logging.Formatter):
     """Render log records as compact JSON while preserving safe ``extra`` fields."""
 
+    @override
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, object] = {
             "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(),
@@ -157,7 +158,7 @@ def log_request(trace: RequestTrace) -> None:
 
 
 @contextmanager
-def performance_span(span_name: str) -> Iterator[None]:
+def performance_span(span_name: str) -> Generator[None]:
     """Log one safe, request-correlated component duration."""
     started_at = time.perf_counter()
     try:

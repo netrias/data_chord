@@ -20,6 +20,9 @@ dead-code:
 typecheck:
 	npm run typecheck:py
 
+typecheck-ty:
+	uv run --frozen --all-extras ty check
+
 test:
 	uv run pytest
 

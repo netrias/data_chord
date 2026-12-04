@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -63,7 +63,7 @@ async def prepare_demo_runtime() -> None:
 
 
 @contextmanager
-def get_demo_upload() -> Iterator[UploadedFileMeta]:
+def get_demo_upload() -> Generator[UploadedFileMeta]:
     """Read the prepared sample through the normal upload artifact boundary."""
     with open_upload_artifact(
         dependencies.get_upload_storage(), dependencies.get_workflow_storage(),

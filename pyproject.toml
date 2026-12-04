@@ -44,6 +44,7 @@ dev = [
     "virtualenv>=21.14.13",  # PYSEC-2026-4402
     "vulture>=2.16",
     "types-lxml>=2026.2.16",
+    "ty==1.0.0",
 ]
 
 [tool.pytest.ini_options]
@@ -81,6 +82,21 @@ max-nested-blocks = 4
 pythonVersion = "3.13"
 typeCheckingMode = "standard"
 
+[tool.ty]
+baseline = "ty-baseline.json"
+
+[tool.ty.src]
+include = ["src", "backend"]
+
+[tool.ty.rules]
+blanket-ignore-comment = "error"
+disjoint-cast = "error"
+missing-override-decorator = "error"
+missing-type-argument = "error"
+truthiness-test-of-none-union = "error"
+unsound-assignment = "error"
+unsound-return = "error"
+
 [tool.bandit]
 exclude_dirs = ["tests"]
 skips = ["B101"]  # skip assert warnings (used in tests)
@@ -93,9 +109,14 @@ min_confidence = 100
 # Security: require Python packages to be at least 7 days old before resolution.
 # This is an important supply-chain protection against newly published compromised packages.
 exclude-newer = "7 days"
+
+[tool.uv.exclude-newer-package]
 # Emergency CA fixes; preserve the age gate for all other packages.
 # Remove certifi/pip cutoffs on/after 2026-10-28 UTC.
-exclude-newer-package = { certifi = "2026-10-21T00:00:00Z", pip = "2026-10-21T00:00:00Z" }
+certifi = "2026-10-21T00:00:00Z"
+pip = "2026-10-21T00:00:00Z"
+# Approved for ty 1.0.0. Remove this cutoff on or after 2026-12-09 UTC.
+ty = "2026-12-02T00:00:00Z"
 
 [tool.uv.sources]
 agent-experiment = { git = "https://github.com/netrias/agentic_harmonization.git", rev = "f8612dd31253a9f88e53237a201bcc6a3596a973" }

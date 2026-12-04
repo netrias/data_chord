@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -548,7 +548,7 @@ async def _analyze_with_reference(
 
 
 @asynccontextmanager
-async def _upload_lease(cleanup: WorkflowCleanup | None) -> AsyncIterator[None]:
+async def _upload_lease(cleanup: WorkflowCleanup | None) -> AsyncGenerator[None]:
     release = None
     try:
         if cleanup is not None:

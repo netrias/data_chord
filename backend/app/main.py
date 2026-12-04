@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
+from typing import override
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -67,6 +68,7 @@ def _is_dev_mode() -> bool:
 class AppStaticFiles(StaticFiles):
     """Keep deployed browsers from running stale stage JavaScript after rollout."""
 
+    @override
     async def get_response(self, path: str, scope: Scope) -> Response:
         response = await super().get_response(path, scope)
         if _is_dev_mode():
@@ -211,7 +213,7 @@ class _RequestObservation:
 
 
 @contextmanager
-def _observe_request(request: Request) -> Iterator[_RequestObservation]:
+def _observe_request(request: Request) -> Generator[_RequestObservation]:
     request_id = request_id_from_header(request.headers.get(REQUEST_ID_HEADER))
     request.state.request_id = request_id
     token = bind_request_id(request_id)

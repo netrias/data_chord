@@ -6,7 +6,7 @@ paths and the configured durable workflow storage backend.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Generator, Mapping
+from collections.abc import AsyncGenerator, Generator, Mapping
 from contextlib import AbstractContextManager, ExitStack, asynccontextmanager, contextmanager, nullcontext
 from pathlib import Path
 
@@ -74,7 +74,7 @@ def upload_workspace(upload_storage: UploadStorage, workflow_storage: WorkflowSt
 async def stage_upload(
     uploads: UploadStorage, storage: WorkflowStorage, file: UploadStream, file_id: DatasetWorkflowId,
     expected: UploadFingerprint | None = None,
-) -> AsyncIterator[UploadedFileMeta]:
+) -> AsyncGenerator[UploadedFileMeta]:
     """Keep the incoming file through its durable write and any preview reads."""
     with upload_workspace(uploads, storage):
         yield await uploads.store(file, file_id, expected)
