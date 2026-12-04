@@ -51,13 +51,17 @@ class TestManifestParquetSchema:
         assert "pv_adjustment" not in field_names
 
     def test_schema_preserves_the_provider_field_types(self) -> None:
-        schema = get_manifest_schema()
+        # Given the provider's manual override field type
         override_struct = pa.struct([
             ("user_id", pa.string()),
             ("timestamp", pa.string()),
             ("value", pa.string()),
         ])
 
+        # When Data Chord builds the manifest schema
+        schema = get_manifest_schema()
+
+        # Then the schema retains the provider fields and adds the stored column key
         assert schema == pa.schema([
             ("job_id", pa.string()),
             ("column_key", pa.string()),
@@ -191,6 +195,7 @@ class TestManifestParquetSchema:
 
     def test_writer_emits_empty_legacy_override_field(self, tmp_path: Path) -> None:
         """The provider field remains physical, but review state is not stored in it."""
+        # Given a manifest row with no manual overrides
         row = ManifestRow(
             job_id="job-1",
             column_key=ColumnKey("col_0000"),
@@ -206,10 +211,12 @@ class TestManifestParquetSchema:
         )
 
         path = tmp_path / "manifest.parquet"
-        _write_manifest_parquet(path, [row])
 
+        # When the manifest is written and read back as Parquet
+        assert _write_manifest_parquet(path, [row])
         table = pq.read_table(path)
 
+        # Then the legacy provider field contains an empty list
         assert table["manual_overrides"].to_pylist() == [[]]
 
 
@@ -258,10 +265,10 @@ class TestManifestToJson:
 
     def test_manifest_to_json_handles_none_values(self) -> None:
         """Manifest JSON preserves nullable provider values."""
-        # Given a manifest with an absent ontology identifier.
+        # Given a manifest with an absent ontology identifier and a non-positional column key.
         row = ManifestRow(
             job_id="job-789",
-            column_key=ColumnKey("col_0000"),
+            column_key=ColumnKey("col_0003"),
             column_id=0,
             column_name="col_without_extras",
             to_harmonize="value",
@@ -282,10 +289,11 @@ class TestManifestToJson:
             # When the parsed audit is exported as JSON.
             json_str = _manifest_to_json(summary)
 
-            # Then the missing identifier survives the round trip as JSON null.
+            # Then the missing identifier and the distinct key and position survive in JSON.
             assert json_str is not None
             data = json.loads(json_str)
             parsed = data[0]
 
             assert parsed["ontology_id"] is None
-            assert parsed["column_key"] == "col_0000"
+            assert parsed["column_key"] == "col_0003"
+            assert parsed["column_id"] == 0
