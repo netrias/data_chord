@@ -127,6 +127,7 @@ test('segmentation: split a column in Stage 2, review a derived cell, and downlo
   // Then the segmentation was confirmed even though the job could not start
   expect(savedResponse.ok()).toBeTruthy();
   const saved = savedResponse.request().postDataJSON();
+  const { plan_version: confirmedVersion } = await savedResponse.json();
   expect(saved.segmentations).toEqual({
     col_0001: {
       parts: [
@@ -147,7 +148,7 @@ test('segmentation: split a column in Stage 2, review a derived cell, and downlo
   // Then the retry uses the confirmed revision and leaves its segmentation alone
   expect((await retryChoices).postDataJSON()).toEqual({
     file_id: fileId,
-    plan_version: (await savedResponse.json()).plan_version,
+    plan_version: confirmedVersion,
     manual_overrides: saved.manual_overrides,
     column_renames: saved.column_renames,
   });
