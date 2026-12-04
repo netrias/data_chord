@@ -317,13 +317,18 @@ def _example_from_store(raw: object) -> SegmentationExample:
 def _mapping(value: object) -> Mapping[object, object]:
     if not isinstance(value, Mapping):
         raise ValueError("expected an object")
-    return value
+    copied: dict[object, object] = {}
+    for key, item in value.items():
+        copied[key] = item
+    return copied
 
 
 def _list(value: object) -> list[object]:
     if not isinstance(value, list):
         raise ValueError("expected a list")
-    return value
+    items: list[object] = []
+    items.extend(value)
+    return items
 
 
 def _text(value: object) -> str:

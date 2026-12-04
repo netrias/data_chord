@@ -485,7 +485,7 @@ async def test_segmented_workbook_exports_derived_columns_and_keeps_other_sheets
     from tests.conftest import TEST_XLSX_CONTENT_TYPE, create_xlsx_content
 
     _install(monkeypatch, _RecordingSegmenter(), _Provider())
-    rows = [list(row) for row in csv.reader(io.StringIO(_SOURCE_CSV.decode()))]
+    rows: list[list[object]] = [list(row) for row in csv.reader(io.StringIO(_SOURCE_CSV.decode()))]
     content = create_xlsx_content({"Patients": rows, "Notes": [["keep"], ["me"]]})
     file_id = await upload_content(app_client, content, "stages.xlsx", TEST_XLSX_CONTENT_TYPE)
     analyzed = await app_client.post(

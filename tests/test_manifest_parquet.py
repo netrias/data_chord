@@ -15,7 +15,6 @@ from src.domain.columns import ColumnKey
 from src.domain.data_model_version_reference import DataModelVersionReference
 from src.domain.harmonization import HarmonizeStatus, MatchFidelity
 from src.domain.manifest import ColumnMappingManifest, ManifestRow
-from src.integrations import harmonize
 from src.integrations.harmonize import (
     FileHarmonizationService,
     TermHarmonizationRequest,
@@ -224,7 +223,6 @@ class _UnmatchedProvider:
 
 def test_harmonization_service_writes_the_dataset_column_key(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Given a dataset whose only column has key col_0003 at position 0
     source = tmp_path / "source.csv"
@@ -234,14 +232,14 @@ def test_harmonization_service_writes_the_dataset_column_key(
         rows=[["lung"]],
         source_format=TabularFormat.CSV,
     )
-    monkeypatch.setattr(harmonize, "read_tabular", lambda _path, _sheet: keyed_dataset)
     mapping = ColumnMappingManifest.from_payload_strict(
         {"column_mappings": {"col_0003": {"cde_key": "primary_diagnosis", "cde_id": 1}}},
     )
 
     # When the production harmonization service runs and writes its manifest
     result = FileHarmonizationService(_UnmatchedProvider()).run(
-        file_path=source,
+        dataset=keyed_dataset,
+        source_path=source,
         data_model_version=DataModelVersionReference("gc", "11.0.4"),
         prepared_manifest=mapping,
         column_pv_sets=ColumnPvSets({ColumnKey("col_0003"): frozenset({"Lung Cancer"})}),

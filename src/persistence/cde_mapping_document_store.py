@@ -362,7 +362,7 @@ def _source_name(
 ) -> str:
     if column is not None:
         return column.original_name
-    if record is not None and record.column_name:
+    if record is not None and bool(record.column_name):
         return record.column_name
     return str(column_key)
 
