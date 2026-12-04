@@ -85,7 +85,7 @@ def effective_column_cde_map(loaded_state: LoadedWorkflowState) -> ColumnCdeMap:
     mappings = state.mapping_manifest.column_cde_map()
     if state.mapping_choices is None:
         return mappings
-    return mappings.with_overrides(state.mapping_choices.column_overrides)
+    return mappings.with_overrides(state.mapping_choices.effective_overrides())
 
 
 def save_pv_snapshot(

@@ -21,6 +21,7 @@ from netrias_client import (
 )
 
 from src.app.harmonization_readiness import (
+    SEGMENTED_DATASET_RECOVERY_DETAIL,
     HarmonizationChangedError,
     HarmonizationNotReadyError,
     ReadyHarmonization,
@@ -48,6 +49,7 @@ from src.persistence.cde_mapping_document_store import CdeMappingUnreadableError
 from src.persistence.manifest_reader import read_manifest_parquet
 from src.persistence.pv_manifest_store import ColumnPvSets, column_pv_sets
 from src.persistence.review_override_store import ReviewOverridesRecord
+from src.persistence.segmented_dataset_store import SegmentedDatasetUnavailableError, read_review_dataset
 from src.persistence.tabular_output import write_tabular_changes
 from src.persistence.workflow_artifacts import (
     open_generated_artifact,
@@ -76,6 +78,8 @@ class DownloadPackage:
 class ReviewedInputs:
     ready: ReadyHarmonization
     meta: UploadedFileMeta
+    # The dataset Stage 3 harmonized: the upload, or the segmented dataset.
+    # Its columns give every column key its output position.
     original: TabularDataset
     manifest: ManifestSummary | None
     review: ReviewOverridesRecord | None
@@ -105,7 +109,10 @@ def _load_inputs(
         if meta is None:
             raise HarmonizationNotReadyError("Upload not found. Return to Stage 1 and upload it again.")
         with performance_span("stage5.summary.source_row_count"):
-            original = read_tabular(meta.saved_path, sheet_name=ready.workflow.state.selected_sheet)
+            try:
+                original = read_review_dataset(storage, user, ready.workflow.state, meta.saved_path)
+            except SegmentedDatasetUnavailableError as exc:
+                raise HarmonizationNotReadyError(SEGMENTED_DATASET_RECOVERY_DETAIL) from exc
     with performance_span("stage5.summary.manifest_read"):
         with open_generated_artifact(storage, user, file_id, WorkflowFile.HARMONIZATION_MANIFEST_BASE) as path:
             manifest = read_manifest_parquet(path) if path else None
@@ -201,7 +208,8 @@ def _partial_summary(
         harmonized = read_tabular(path, sheet_name=inputs.original.sheet_name)
     final = _apply_review_overrides(harmonized, inputs.original, inputs.overrides)
     warnings: dict[tuple[int, str, str], NonConformantItem] = {}
-    for column in final.columns:
+    # Keys come from the harmonized dataset; a file read gives position keys only.
+    for column in inputs.original.columns:
         allowed = pvs.get(column.key)
         if not allowed:
             continue
@@ -210,7 +218,8 @@ def _partial_summary(
             if not check_value_conformance(value, allowed):
                 original = source[column.index]
                 warnings[column.index, original, value] = NonConformantItem(
-                    column=column.header, source_column_index=column.index, original=original, value=value,
+                    column=final.columns[column.index].header, source_column_index=column.index,
+                    original=original, value=value,
                 )
     model = inputs.ready.workflow.state.data_model_version
     return StageFiveSummaryResponse(

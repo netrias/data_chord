@@ -105,9 +105,9 @@ async def _wait_for_stage_three_job(app_client: AsyncClient, job_id: str, file_i
     raise AssertionError(f"Stage 3 job did not finish: {job_id}")
 
 
-def _successful_stage_three_result(file_path: Path, output_path: Path, job_id: str) -> HarmonizeResult:
+def _successful_stage_three_result(source_path: Path, output_path: Path, job_id: str) -> HarmonizeResult:
     """Create the output and manifest evidence required for a successful job."""
-    shutil.copy2(file_path, output_path)
+    shutil.copy2(source_path, output_path)
     manifest_path = output_path.with_name(f"{job_id}.manifest.parquet")
     create_test_manifest_parquet(manifest_path, [])
     return HarmonizeResult(
@@ -924,17 +924,17 @@ async def test_stage3_harmonize_uses_stored_selection(
         def run(  # type: ignore[no-untyped-def]
             self,
             *,
-            file_path,
+            dataset,
+            source_path,
             data_model_version,
             prepared_manifest,
             column_pv_sets,
             output_path,
-            sheet_name,
             use_cache,
         ):
             self.called = True
-            self.sheet_name = sheet_name
-            return _successful_stage_three_result(file_path, output_path, "job-selection")
+            self.sheet_name = dataset.sheet_name
+            return _successful_stage_three_result(source_path, output_path, "job-selection")
 
     # Given: analysis saved GC 11.0.4 and the second worksheet in canonical state.
     content = create_xlsx_content({
@@ -1239,16 +1239,16 @@ async def test_stage3_rerun_removes_decisions_from_the_previous_result(
         def run(  # type: ignore[no-untyped-def]
             self,
             *,
-            file_path,
+            dataset,
+            source_path,
             data_model_version,
             prepared_manifest,
             column_pv_sets,
             output_path,
-            sheet_name,
             use_cache,
         ):
             self.run_count += 1
-            shutil.copy2(file_path, output_path)
+            shutil.copy2(source_path, output_path)
             manifest_path = tmp_path / f"review-reset-{self.run_count}.parquet"
             create_test_manifest_parquet(
                 manifest_path,
@@ -1341,16 +1341,16 @@ async def test_stage3_harmonize_returns_queued_while_long_job_finishes(
         def run(  # type: ignore[no-untyped-def]
             self,
             *,
-            file_path,
+            dataset,
+            source_path,
             data_model_version,
             prepared_manifest,
             column_pv_sets,
             output_path,
-            sheet_name,
             use_cache,
         ):
             time.sleep(0.5)
-            return _successful_stage_three_result(file_path, output_path, "job-slow")
+            return _successful_stage_three_result(source_path, output_path, "job-slow")
 
     # Given: an analyzed upload has no completed Stage 3 job yet
     file_id = await upload_content(app_client, create_csv_content([["diagnosis"], ["Lung"]]), "slow-stage3.csv")
@@ -1399,16 +1399,16 @@ async def test_stage3_job_status_reads_durable_state_after_worker_task_ends(
         def run(  # type: ignore[no-untyped-def]
             self,
             *,
-            file_path,
+            dataset,
+            source_path,
             data_model_version,
             prepared_manifest,
             column_pv_sets,
             output_path,
-            sheet_name,
             use_cache,
         ):
             time.sleep(0.5)
-            return _successful_stage_three_result(file_path, output_path, "job-durable")
+            return _successful_stage_three_result(source_path, output_path, "job-durable")
 
     # Given: a slow Stage 3 job has been accepted and later completed
     file_id = await upload_content(app_client, create_csv_content([["diagnosis"], ["Lung"]]), "durable-stage3.csv")
@@ -1522,16 +1522,16 @@ async def test_stage3_harmonize_prefers_stored_mapping_choices_over_stale_reques
         def run(  # type: ignore[no-untyped-def]
             self,
             *,
-            file_path,
+            dataset,
+            source_path,
             data_model_version,
             prepared_manifest,
             column_pv_sets,
             output_path,
-            sheet_name,
             use_cache,
         ):
             self.received_manifest = prepared_manifest.to_payload()
-            return _successful_stage_three_result(file_path, output_path, "job-choices")
+            return _successful_stage_three_result(source_path, output_path, "job-choices")
 
     # Given: Stage 2 saved confirmed mapping choices
     file_id = await upload_content(app_client, create_csv_content([["diagnosis"], ["Lung"]]), "stage3-choices.csv")
@@ -1583,12 +1583,12 @@ async def test_stage3_applies_confirmed_column_renames_to_download(
         def run(  # type: ignore[no-untyped-def]
             self,
             *,
-            file_path,
+            dataset,
+            source_path,
             data_model_version,
             prepared_manifest,
             column_pv_sets,
             output_path,
-            sheet_name,
             use_cache,
         ):
             with output_path.open("w", newline="", encoding="utf-8") as handle:
@@ -1674,12 +1674,12 @@ async def test_stage3_column_renames_propagate_when_output_name_matches_existing
         def run(  # type: ignore[no-untyped-def]
             self,
             *,
-            file_path,
+            dataset,
+            source_path,
             data_model_version,
             prepared_manifest,
             column_pv_sets,
             output_path,
-            sheet_name,
             use_cache,
         ):
             self.received_renames = {

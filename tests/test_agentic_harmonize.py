@@ -160,7 +160,8 @@ def test_agentic_harmonization_collapses_duplicates_only_within_each_column(
 
     # When the file service runs with the agentic term provider.
     result = service.run(
-        file_path=source,
+        dataset=read_tabular(source),
+        source_path=source,
         data_model_version=MODEL_VERSION,
         prepared_manifest=_manifest(),
         column_pv_sets=ColumnPvSets(
@@ -214,7 +215,8 @@ def test_agentic_harmonization_passes_through_columns_without_pvs(
 
     # When the file service runs.
     result = service.run(
-        file_path=source,
+        dataset=read_tabular(source),
+        source_path=source,
         data_model_version=MODEL_VERSION,
         prepared_manifest=_manifest(),
         column_pv_sets=ColumnPvSets(
@@ -248,7 +250,8 @@ def test_agentic_no_match_keeps_the_source_value(monkeypatch, tmp_path: Path) ->
 
     # When the file service runs.
     result = service.run(
-        file_path=source,
+        dataset=read_tabular(source),
+        source_path=source,
         data_model_version=MODEL_VERSION,
         prepared_manifest=_manifest(),
         column_pv_sets=ColumnPvSets(
@@ -288,7 +291,8 @@ def test_agentic_harmonization_fails_without_output_when_one_term_fails(
 
     # When the file service runs the complete input.
     result = service.run(
-        file_path=source,
+        dataset=read_tabular(source),
+        source_path=source,
         data_model_version=MODEL_VERSION,
         prepared_manifest=_manifest(),
         column_pv_sets=ColumnPvSets(
@@ -336,7 +340,8 @@ def test_exact_permissible_value_skips_cache_and_bedrock(
 
     # When the dataset is harmonized.
     result = service.run(
-        file_path=source,
+        dataset=read_tabular(source),
+        source_path=source,
         data_model_version=MODEL_VERSION,
         prepared_manifest=_manifest(),
         column_pv_sets=ColumnPvSets(
@@ -381,7 +386,8 @@ def test_second_run_uses_the_versioned_cde_cache_without_bedrock(
         cache=cache,
     )
     arguments = {
-        "file_path": source,
+        "dataset": read_tabular(source),
+        "source_path": source,
         "data_model_version": MODEL_VERSION,
         "prepared_manifest": _manifest(),
         "column_pv_sets": ColumnPvSets(
@@ -423,7 +429,8 @@ def test_stale_cached_match_is_replaced_by_current_provider_result(tmp_path: Pat
 
     # When the dataset runs against the current permissible-value set.
     result = service.run(
-        file_path=source,
+        dataset=read_tabular(source),
+        source_path=source,
         data_model_version=MODEL_VERSION,
         prepared_manifest=_manifest(),
         column_pv_sets=ColumnPvSets({
@@ -465,7 +472,8 @@ def test_unavailable_cache_does_not_block_bedrock_or_the_result(
 
     # When the dataset is harmonized.
     result = service.run(
-        file_path=source,
+        dataset=read_tabular(source),
+        source_path=source,
         data_model_version=MODEL_VERSION,
         prepared_manifest=_manifest(),
         column_pv_sets=ColumnPvSets(
@@ -492,7 +500,8 @@ def test_service_uses_injected_provider_for_deterministic_output(tmp_path: Path)
 
     # When the real harmonization service runs the dataset.
     result = service.run(
-        file_path=source,
+        dataset=read_tabular(source),
+        source_path=source,
         data_model_version=MODEL_VERSION,
         prepared_manifest=_manifest(),
         column_pv_sets=ColumnPvSets({
@@ -524,7 +533,8 @@ def test_use_cache_false_skips_cache_read_and_write(tmp_path: Path) -> None:
     provider = _DeterministicProvider(match_index=0)
     service = FileHarmonizationService(provider, cache=cache)
     arguments = {
-        "file_path": source,
+        "dataset": read_tabular(source),
+        "source_path": source,
         "data_model_version": MODEL_VERSION,
         "prepared_manifest": _manifest(),
         "column_pv_sets": ColumnPvSets({
@@ -569,7 +579,8 @@ def test_service_rejects_provider_value_outside_permissible_values(tmp_path: Pat
 
     # When the real service receives the invalid provider result.
     result = service.run(
-        file_path=source,
+        dataset=read_tabular(source),
+        source_path=source,
         data_model_version=MODEL_VERSION,
         prepared_manifest=_manifest(),
         column_pv_sets=ColumnPvSets({
@@ -607,7 +618,8 @@ def test_malformed_explorer_call_cannot_publish_or_cache_no_match(
 
     # When Stage 3 runs the file and the explorer receives the malformed request.
     result = service.run(
-        file_path=source, data_model_version=MODEL_VERSION, prepared_manifest=_manifest(),
+        dataset=read_tabular(source),
+        source_path=source, data_model_version=MODEL_VERSION, prepared_manifest=_manifest(),
         column_pv_sets=ColumnPvSets({column_key_for_index(0): frozenset({"Known"})}), output_path=output,
     )
 

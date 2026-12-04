@@ -50,6 +50,10 @@ REVIEW_STATE_RECOVERY_DETAIL = (
     "The saved review state cannot be read. Return to Stage 3 and run harmonization again."
 )
 
+SEGMENTED_DATASET_RECOVERY_DETAIL = (
+    "The segmented dataset cannot be read. Return to Stage 3 and run harmonization again."
+)
+
 _RESULT_CHANGED_DETAIL = "The harmonization result changed while this request was running. Retry the request."
 
 
@@ -61,6 +65,7 @@ class ReadyArtifactVersions:
     manifest: VersionToken | None
     pv_manifest: VersionToken | None
     cde_mapping: VersionToken | None
+    segmented_dataset: VersionToken | None
 
 
 @dataclass(frozen=True)
@@ -77,7 +82,7 @@ class ReadyHarmonization:
         user: UserContext,
     ) -> None:
         """Fail when a rerun changed any result during a later-stage read."""
-        if _ready_artifact_versions(storage, user, self.workflow.state.file_id) != self.artifacts:
+        if _ready_artifact_versions(storage, user, self.workflow) != self.artifacts:
             raise HarmonizationChangedError(_RESULT_CHANGED_DETAIL)
         final_job = load_harmonization_job(storage, user, self.workflow.state.file_id)
         final_workflow = load_workflow_state(storage, user, self.workflow.state.file_id)
@@ -108,7 +113,7 @@ def capture_ready_harmonization(
     return ReadyHarmonization(
         workflow=workflow,
         job=job,
-        artifacts=_ready_artifact_versions(storage, user, file_id),
+        artifacts=_ready_artifact_versions(storage, user, workflow),
     )
 
 
@@ -175,8 +180,12 @@ def _require_workflow_state(
 def _ready_artifact_versions(
     storage: WorkflowStorage,
     user: UserContext,
-    file_id: DatasetWorkflowId | str,
+    workflow: LoadedWorkflowState,
 ) -> ReadyArtifactVersions:
+    file_id = workflow.state.file_id
+    choices = workflow.state.mapping_choices
+    # Only a plan with segmentations reads the segmented dataset.
+    segmented = choices is not None and bool(choices.segmentations)
     pv_manifest = _stored_version(storage.read_json(user, str(file_id), WorkflowFile.PV_MANIFEST))
     try:
         mapping = _stored_version(storage.read_json(user, str(file_id), WorkflowFile.CDE_MAPPING))
@@ -187,6 +196,9 @@ def _ready_artifact_versions(
         manifest=storage.artifact_version(user, str(file_id), WorkflowFile.HARMONIZATION_MANIFEST_BASE),
         pv_manifest=pv_manifest,
         cde_mapping=mapping,
+        segmented_dataset=(
+            storage.artifact_version(user, str(file_id), WorkflowFile.SEGMENTED_DATASET) if segmented else None
+        ),
     )
 
 
@@ -234,6 +246,7 @@ def require_review_state_matches_manifest(
 __all__ = [
     "HarmonizationNotReadyError",
     "REVIEW_STATE_RECOVERY_DETAIL",
+    "SEGMENTED_DATASET_RECOVERY_DETAIL",
     "ReadyHarmonization",
     "capture_ready_harmonization",
     "load_readable_review_overrides_record",

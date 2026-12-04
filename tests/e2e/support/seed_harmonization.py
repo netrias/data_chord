@@ -164,7 +164,7 @@ def _publish_completed_workflow(
             DataModelVersionReference("gc", "11.0.4"),
             ColumnMappingManifest(records),
             selected_sheet=selected_sheet,
-        ).with_mapping_choices(ConfirmedMappingChoices.from_raw({}, {}))
+        ).with_mapping_choices(ConfirmedMappingChoices.from_raw({}, {}, {}))
         loaded_state = save_initial_workflow_state(workflow_storage, user, state)
 
     save_harmonized_artifacts(workflow_storage, user, file_id, harmonized_path, manifest_path)

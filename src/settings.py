@@ -58,6 +58,7 @@ _DATA_CHORD_HARMONIZATION_CACHE_TABLE_VAR = "DATA_CHORD_HARMONIZATION_CACHE_TABL
 _DATA_CHORD_CDE_RECOMMENDATION_CACHE_TABLE_VAR = "DATA_CHORD_CDE_RECOMMENDATION_CACHE_TABLE"
 _AWS_REGION_VAR = "AWS_REGION"
 _DEV_MODE_VAR = "DEV_MODE"
+_DATA_CHORD_SEGMENTATION_ENABLED_VAR = "DATA_CHORD_SEGMENTATION_ENABLED"
 _DEFAULT_STORAGE_BACKEND = StorageBackend.LOCAL
 _DEFAULT_RUNTIME_PROFILE = RuntimeProfile.HOSTED
 _DEFAULT_APPLICATION_MODE = ApplicationMode.NORMAL
@@ -248,6 +249,14 @@ def get_expected_alb_arn() -> str | None:
     return arn or None
 
 
+def is_segmentation_enabled() -> bool:
+    """Column segmentation is off unless explicitly enabled."""
+    raw = os.getenv(_DATA_CHORD_SEGMENTATION_ENABLED_VAR, "false").strip().lower()
+    if raw not in {"true", "false"}:
+        raise ConfigurationError(f"{_DATA_CHORD_SEGMENTATION_ENABLED_VAR} must be true or false")
+    return raw == "true"
+
+
 def validate_required_config() -> None:
     """Validate all runtime configuration before service clients are created."""
     get_harmonization_method()
@@ -263,10 +272,21 @@ def validate_required_config() -> None:
     get_agentic_workers()
     get_programmatic_api_key()
     get_max_active_jobs()
+    _validate_segmentation(profile)
 
     _validate_profile_identity(profile, identity_source)
 
     get_aws_region()
+
+
+def _validate_segmentation(profile: RuntimeProfile) -> None:
+    """Only the deterministic fake segmenter exists until the segmentation agent ships."""
+    if not is_segmentation_enabled():
+        return
+    if profile is not RuntimeProfile.PORTABLE and os.getenv(_DEV_MODE_VAR, "").lower() != "true":
+        raise ConfigurationError(
+            f"{_DATA_CHORD_SEGMENTATION_ENABLED_VAR}=true requires the portable profile or DEV_MODE=true"
+        )
 
 
 def _validate_profile_storage(profile: RuntimeProfile) -> None:

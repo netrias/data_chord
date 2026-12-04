@@ -6,11 +6,13 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 
-from netrias_client import read_tabular
+from netrias_client import TabularDataset, read_tabular
 
 from src.app.harmonization_readiness import (
     REVIEW_STATE_RECOVERY_DETAIL,
+    SEGMENTED_DATASET_RECOVERY_DETAIL,
     HarmonizationNotReadyError,
     ReadyHarmonization,
     capture_ready_harmonization,
@@ -27,6 +29,7 @@ from src.domain.manifest import (
 )
 from src.domain.pv_validation import check_value_conformance
 from src.domain.review_overrides import ReviewOverrides, ReviewProgressState
+from src.domain.segmentation import review_context_dataset
 from src.observability.events import performance_span
 from src.persistence.cde_mapping_document_store import CdeMappingEntry, load_cde_mapping_entries_by_column
 from src.persistence.manifest_reader import read_manifest_parquet
@@ -37,11 +40,13 @@ from src.persistence.review_override_store import (
     ReviewOverridesUnreadableError,
     save_review_overrides_state,
 )
+from src.persistence.segmented_dataset_store import SegmentedDatasetUnavailableError, read_review_dataset
 from src.persistence.workflow_artifacts import (
     open_generated_artifact,
     open_upload_artifact,
     upload_is_available,
 )
+from src.persistence.workflow_state_store import LoadedWorkflowState
 from src.stage_4_review_results.schemas import (
     CellOverrideSchema,
     ColumnReviewData,
@@ -156,8 +161,7 @@ def build_row_context(
     with open_upload_artifact(upload_storage, workflow_storage, user, file_id) as meta:
         if meta is None:
             raise HarmonizationNotReadyError("Upload not found. Return to Stage 1 and upload it again.")
-
-        dataset = read_tabular(meta.saved_path, sheet_name=loaded_state.state.selected_sheet)
+        dataset = _row_context_dataset(workflow_storage, user, loaded_state, meta.saved_path)
     selected_rows = [
         dataset.rows[index]
         for index in row_indices
@@ -170,6 +174,18 @@ def build_row_context(
     )
     ready.require_unchanged(workflow_storage, user)
     return response
+
+
+def _row_context_dataset(
+    storage: WorkflowStorage, user: UserContext, loaded_state: LoadedWorkflowState, upload: Path,
+) -> TabularDataset:
+    """Show the reviewed columns; a segmented source column appears just before its derived columns."""
+    original = read_tabular(upload, sheet_name=loaded_state.state.selected_sheet)
+    try:
+        reviewed = read_review_dataset(storage, user, loaded_state.state, upload)
+    except SegmentedDatasetUnavailableError as exc:
+        raise HarmonizationNotReadyError(SEGMENTED_DATASET_RECOVERY_DETAIL) from exc
+    return review_context_dataset(original, reviewed)
 
 
 def save_review_overrides(

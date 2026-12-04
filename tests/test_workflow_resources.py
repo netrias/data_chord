@@ -241,12 +241,12 @@ async def test_worker_shutdown_keeps_files_until_the_provider_finishes(app_clien
     observed = []
 
     class Provider:
-        def run(self, *, file_path, output_path, **kwargs):
-            source_paths.append(file_path)
+        def run(self, *, source_path, output_path, **kwargs):
+            source_paths.append(source_path)
             started.set()
             if not release.wait(5):
                 raise TimeoutError("provider was never released")
-            output_path.write_bytes(file_path.read_bytes())
+            output_path.write_bytes(source_path.read_bytes())
             observed.append(output_path.read_bytes())
             raise RuntimeError("test provider stopped")
 

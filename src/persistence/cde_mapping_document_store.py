@@ -17,13 +17,14 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Strict
 
 from src.domain.cde import CdeType, is_rename_only
 from src.domain.cde_catalog import CdeCatalog
-from src.domain.column_cde_map import ColumnCdeOverrides
 from src.domain.column_renames import ColumnRenameSet
 from src.domain.columns import ColumnKey, column_key_from_string
 from src.domain.data_model_version_reference import DataModelVersionReference
 from src.domain.dataset_workflow_ids import DatasetWorkflowId, dataset_workflow_id_from_value
 from src.domain.manifest import ColumnMappingManifest, ColumnMappingRecord, RecommendationSource
+from src.domain.segmentation import SegmentationSpec, SegmentPart
 from src.domain.tabular_column_renames import ResolvedTabularColumn
+from src.domain.workflow_state import ConfirmedMappingChoices
 from src.storage import (
     StoredJson,
     UserContext,
@@ -46,6 +47,17 @@ class MappingSource(StrEnum):
     VALUE_OVERLAP = "value_overlap"
     USER_OVERRIDE = "user_override"
     NO_MAPPING = "no_mapping"
+    # A segmented source column has no output column. Each derived column it
+    # was split into also uses this source and names it in source_column_key.
+    SEGMENTED = "segmented"
+
+
+@dataclass(frozen=True)
+class SegmentationExampleValue:
+    """One curator example as it applies to one derived column."""
+
+    source_value: str
+    value: str | None
 
 
 @dataclass(frozen=True)
@@ -59,13 +71,15 @@ class CdeMappingEntry:
 
     column_key: ColumnKey
     source_column_name: str
-    output_column_name: str
+    output_column_name: str | None
     cde_key: str | None
     mapping_source: MappingSource
     maps_values: bool
     cde_id: int | None = None
     cde_description: str | None = None
     cde_type: CdeType | None = None
+    source_column_key: ColumnKey | None = None
+    segmentation_examples: tuple[SegmentationExampleValue, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +96,15 @@ class CdeMappingDocument:
         return CdeMappingDocumentStore.from_domain(self).to_store()
 
 
+class SegmentationExampleValueStore(BaseModel):
+    """Persisted JSON shape for one example value of a derived column."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_value: StrictStr
+    value: StrictStr | None = None
+
+
 class CdeMappingEntryStore(BaseModel):
     """Persisted JSON shape for one CDE mapping entry."""
 
@@ -89,13 +112,15 @@ class CdeMappingEntryStore(BaseModel):
 
     column_key: StrictStr = Field(min_length=1)
     source_column_name: StrictStr
-    output_column_name: StrictStr
+    output_column_name: StrictStr | None = None
     cde_key: StrictStr | None = None
     cde_id: StrictInt | None = None
     cde_description: StrictStr | None = None
     cde_type: CdeType | None = None
     mapping_source: MappingSource
     maps_values: StrictBool
+    source_column_key: StrictStr | None = Field(default=None, min_length=1)
+    segmentation_examples: list[SegmentationExampleValueStore] | None = None
 
     @classmethod
     def from_domain(cls, entry: CdeMappingEntry) -> Self:
@@ -109,6 +134,15 @@ class CdeMappingEntryStore(BaseModel):
             cde_type=entry.cde_type,
             mapping_source=entry.mapping_source,
             maps_values=entry.maps_values,
+            source_column_key=str(entry.source_column_key) if entry.source_column_key is not None else None,
+            segmentation_examples=(
+                [
+                    SegmentationExampleValueStore(source_value=example.source_value, value=example.value)
+                    for example in entry.segmentation_examples
+                ]
+                if entry.segmentation_examples is not None
+                else None
+            ),
         )
 
     def to_domain(self) -> CdeMappingEntry:
@@ -122,6 +156,17 @@ class CdeMappingEntryStore(BaseModel):
             cde_type=self.cde_type,
             mapping_source=self.mapping_source,
             maps_values=self.maps_values,
+            source_column_key=(
+                column_key_from_string(self.source_column_key) if self.source_column_key is not None else None
+            ),
+            segmentation_examples=(
+                tuple(
+                    SegmentationExampleValue(source_value=example.source_value, value=example.value)
+                    for example in self.segmentation_examples
+                )
+                if self.segmentation_examples is not None
+                else None
+            ),
         )
 
 
@@ -186,8 +231,7 @@ def save_cde_mapping_document(
     user: UserContext,
     file_id: DatasetWorkflowId | str,
     manifest: ColumnMappingManifest,
-    column_overrides: ColumnCdeOverrides,
-    column_renames: ColumnRenameSet,
+    choices: ConfirmedMappingChoices,
     columns: Sequence[ResolvedTabularColumn],
     catalog: CdeCatalog,
     data_model_version: DataModelVersionReference,
@@ -201,7 +245,7 @@ def save_cde_mapping_document(
         generated_at=datetime.now(UTC),
         data_model_key=data_model_version.data_model_key,
         external_version_number=data_model_version.external_version_number,
-        mappings=_build_entries(manifest, column_overrides, column_renames, columns, catalog),
+        mappings=_build_entries(manifest, choices, columns, catalog),
     )
     workflow_storage.write_json(
         user,
@@ -281,12 +325,12 @@ def _read_cde_mapping(
 
 def _build_entries(
     manifest: ColumnMappingManifest,
-    column_overrides: ColumnCdeOverrides,
-    column_renames: ColumnRenameSet,
+    choices: ConfirmedMappingChoices,
     columns: Sequence[ResolvedTabularColumn],
     catalog: CdeCatalog,
 ) -> list[CdeMappingEntry]:
-    override_by_key = column_overrides.overrides
+    override_by_key = choices.column_overrides.overrides
+    column_renames = choices.column_renames
     column_by_key = {column.key: column for column in columns}
     # Include rename-only and no-mapping columns too; the download artifact is
     # an audit trail for every output column, not just value-harmonized fields.
@@ -294,7 +338,7 @@ def _build_entries(
         set(column_by_key) | set(manifest.records) | set(override_by_key) | set(column_renames.renames),
         key=str,
     )
-    return [
+    entries = [
         _build_entry(
             column_key,
             manifest.records.get(column_key),
@@ -304,7 +348,57 @@ def _build_entries(
             catalog,
         )
         for column_key in keys
+        if column_key not in choices.segmentations
     ]
+    for source_key, spec in choices.segmentations.items():
+        source_name = _source_name(source_key, manifest.records.get(source_key), column_by_key.get(source_key))
+        entries.append(_segmented_source_entry(source_key, source_name))
+        entries.extend(_derived_entry(spec, part, source_name, catalog) for part in spec.parts)
+    return sorted(entries, key=lambda entry: str(entry.column_key))
+
+
+def _source_name(
+    column_key: ColumnKey, record: ColumnMappingRecord | None, column: ResolvedTabularColumn | None,
+) -> str:
+    if column is not None:
+        return column.original_name
+    if record is not None and record.column_name:
+        return record.column_name
+    return str(column_key)
+
+
+def _segmented_source_entry(source_key: ColumnKey, source_name: str) -> CdeMappingEntry:
+    """The source column is replaced by its derived columns, so it has no output name or CDE."""
+    return CdeMappingEntry(
+        column_key=source_key,
+        source_column_name=source_name,
+        output_column_name=None,
+        cde_key=None,
+        mapping_source=MappingSource.SEGMENTED,
+        maps_values=False,
+    )
+
+
+def _derived_entry(
+    spec: SegmentationSpec, part: SegmentPart, source_name: str, catalog: CdeCatalog,
+) -> CdeMappingEntry:
+    cde = catalog.get(part.cde_key)
+    return CdeMappingEntry(
+        column_key=spec.derived_column(part).key,
+        source_column_name=source_name,
+        output_column_name=part.output_name,
+        cde_key=part.cde_key,
+        mapping_source=MappingSource.SEGMENTED,
+        maps_values=True,
+        cde_id=cde.cde_id if cde else None,
+        cde_description=cde.description if cde else None,
+        cde_type=cde.cde_type if cde else CdeType.PV,
+        source_column_key=spec.source_key,
+        segmentation_examples=tuple(
+            SegmentationExampleValue(source_value=example.source_value, value=example.parts.get(part.letter))
+            for example in spec.examples
+        ),
+    )
 
 
 def _build_entry(
@@ -317,13 +411,7 @@ def _build_entry(
 ) -> CdeMappingEntry:
     cde_key = overrides.get(column_key, record.cde_key if record else None)
     source = _mapping_source(column_key, overrides, cde_key, record)
-    source_name = (
-        column.original_name
-        if column
-        else record.column_name
-        if record and record.column_name
-        else str(column_key)
-    )
+    source_name = _source_name(column_key, record, column)
     output_name = column.output_name if column else renames.renames.get(column_key, source_name)
     if cde_key is None:
         return CdeMappingEntry(
@@ -377,6 +465,7 @@ __all__ = [
     "CdeMappingDocument",
     "CdeMappingEntry",
     "MappingSource",
+    "SegmentationExampleValue",
     "load_cde_mapping_entries_by_column",
     "load_cde_mapping_json",
     "save_cde_mapping_document",

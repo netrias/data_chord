@@ -67,6 +67,7 @@ class HarmonizationArtifactVersions:
     pv_manifest: VersionToken | None
     harmonized_output: VersionToken | None
     manifest: VersionToken | None
+    segmented_dataset: VersionToken | None
 
 
 def capture_harmonization_artifact_versions(
@@ -96,6 +97,7 @@ def capture_harmonization_artifact_versions(
             file_id,
             WorkflowFile.HARMONIZATION_MANIFEST_BASE,
         ),
+        segmented_dataset=workflow_storage.artifact_version(user, file_id, WorkflowFile.SEGMENTED_DATASET),
     )
 
 

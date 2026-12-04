@@ -18,7 +18,9 @@ from src.api.schemas import DatasetWorkflowIdField
 from src.domain.cde import CDEInfo
 from src.domain.data_model_version_reference import DataModelVersionReference
 from src.domain.reference_data import ReferenceDataError, ReferenceModelNotFoundError
+from src.domain.segmentation import InvalidSegmentationError
 from src.persistence.workflow_state_store import WorkflowStateUnreadableError, load_workflow_state
+from src.settings import is_segmentation_enabled
 from src.shared.jinja import templates_for_stage
 from src.shared.model_recovery import model_recovery_path, retired_model_response
 
@@ -27,6 +29,7 @@ from .use_cases import (
     ColumnDetailNotFound,
     MappingWorkflowStateConflictError,
     MappingWorkflowStateNotFoundError,
+    SegmentationDisabledError,
     compute_column_detail,
     save_confirmed_mapping_choices,
 )
@@ -157,13 +160,34 @@ async def get_column_detail(
     response_model=SaveMappingChoicesResponse,
     name="stage_two_save_mapping_choices",
 )
-async def save_mapping_choices(payload: SaveMappingChoicesRequest) -> SaveMappingChoicesResponse:
+async def save_mapping_choices(
+    request: Request, payload: SaveMappingChoicesRequest,
+) -> SaveMappingChoicesResponse | Response:
     try:
-        return save_confirmed_mapping_choices(
+        return await save_confirmed_mapping_choices(
+            upload_storage=dependencies.get_upload_storage(),
             workflow_storage=dependencies.get_workflow_storage(),
             user=dependencies.get_user_context(),
             payload=payload,
+            reference_repository=dependencies.get_reference_data_repository(),
+            segmentation_enabled=is_segmentation_enabled(),
         )
+    except SegmentationDisabledError as exc:
+        # 422, not 403: 403 means another user owns the workflow. With the flag
+        # off, segmentations are not a valid part of this request.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Column segmentation is not enabled.",
+        ) from exc
+    except InvalidSegmentationError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=exc.detail) from exc
+    except ReferenceModelNotFoundError:
+        return retired_model_response(model_recovery_path(request, payload.file_id))
+    except ReferenceDataError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Reference data is currently unavailable. Please try again later.",
+        ) from exc
     except MappingWorkflowStateNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

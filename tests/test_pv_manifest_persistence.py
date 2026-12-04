@@ -140,7 +140,7 @@ def test_snapshot_from_stale_workflow_revision_is_rejected(tmp_path: Path) -> No
         storage,
         user,
         FILE_ID,
-        ConfirmedMappingChoices.from_raw({"col_0000": "diagnosis"}, {}),
+        ConfirmedMappingChoices.from_raw({"col_0000": "diagnosis"}, {}, {}),
     )
 
     with pytest.raises(PvSnapshotMismatchError):

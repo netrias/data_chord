@@ -1,0 +1,70 @@
+# ADR 010: Derived (Segmented) Columns: Identity, Durability, Provenance
+
+## Status
+
+Accepted
+
+## Context
+
+Some source columns hold several facts in one cell, for example
+`"IIIA (AJCC 8)"` holds a stage and a staging system. A curator can split
+(segment) one source column into 2 to 6 new columns. Each new column maps to
+its own CDE that has permissible values. A segmenter produces the parts. Today
+it is a deterministic fake; a segmentation agent will replace it later.
+
+The derived columns do not exist in the upload. They need an identity, a
+durable form that later stages read, and an audit link back to their source.
+
+## Decision
+
+1. **Identity.** A derived column is `DerivedColumn(source_key, letter)`. Its
+   key is the source key plus the lower-case part letter, for example
+   `col_0003~a`. The key never parses as a source position (`col_NNNN`), so a
+   derived column cannot be confused with an uploaded column. Only
+   `src/domain/segmentation.py` builds or parses this form.
+
+2. **Plan.** `WorkflowState` schema 4 stores `segmentations`, keyed by source
+   column key. Schema 3 states load with no segmentations and save as schema 4.
+   `ConfirmedMappingChoices.effective_overrides()` and `effective_renames()`
+   skip each segmented source column and add each derived column with its
+   part's CDE and output name. Everything downstream (`apply_choices`,
+   `ColumnCdeMap`, `ColumnPvSets`, renames) then treats derived keys as
+   ordinary mapped columns. Mapping choices cannot name a derived key; the
+   segmentation owns its CDE and name.
+
+3. **Shape.** The derived columns replace the source column in the output, at
+   its position and in part order. A missing part, or a missing source cell,
+   gives an empty cell. Values are kept exactly as the segmenter returns them.
+
+4. **Durability.** Stage 3 calls the segmenter once per segmentation with all
+   distinct source values. It builds the segmented dataset and publishes it as
+   the `segmented_dataset` workflow artifact (Parquet: one string column per
+   dataset column, named by column key, with the visible header in field
+   metadata) before the job succeeds. It is versioned and guarded like the
+   other Stage 3 results, on local and S3 storage. Stages 4 and 5 read it
+   instead of the upload when the plan has segmentations; they never
+   recompute it. A segmenter failure fails the job with the generic safe
+   message.
+
+5. **Provenance.** Manifest rows for derived columns store the derived
+   `column_key`; the key itself names its source. The CDE mapping audit has one
+   `segmented` entry per derived column with `source_column_key` and the
+   curator's examples for that part, and a `segmented` entry for the dropped
+   source column with no output name or CDE.
+
+6. **Row context.** Stage 4 row context shows the segmented dataset with each
+   segmented source column inserted just before its derived columns, so the
+   curator sees the source value next to its parts.
+
+7. **Gate.** `DATA_CHORD_SEGMENTATION_ENABLED` (default off) gates the Stage 2
+   save path. With the flag off, a request with segmentations gets 422: the
+   failure contract keeps 403 for ownership. Until the agent ships, settings
+   allow the flag only in the portable profile or with `DEV_MODE=true`. The
+   programmatic API cannot create segmentations.
+
+## Consequences
+
+- Workflows without segmentations read and write exactly what they did before.
+- A key is not a position. Code that reads a harmonized output file must take
+  column keys from the harmonized dataset, not from the file's positions.
+- Position fields in responses are output positions, not upload positions.

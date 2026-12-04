@@ -65,7 +65,7 @@ def test_workflow_state_rejects_boolean_schema_version() -> None:
 
 
 def test_workflow_state_rejects_older_and_newer_schema_versions() -> None:
-    for schema_version in (1, 2, 4):
+    for schema_version in (1, 2, 5):
         with pytest.raises(WorkflowStateSchemaError, match="not supported"):
             WorkflowState.from_store({"schema_version": schema_version}, _FILE_ID)
 
@@ -128,7 +128,7 @@ def test_stage_three_job_rejects_boolean_schema_version() -> None:
 
 
 def test_stage_three_job_rejects_older_and_newer_schema_versions() -> None:
-    for schema_version in (1, 2, 4):
+    for schema_version in (1, 2, 5):
         with pytest.raises(HarmonizationJobUnreadableError, match="not supported"):
             HarmonizationJobState.from_store({"schema_version": schema_version}, _FILE_ID)
 
