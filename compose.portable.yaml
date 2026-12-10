@@ -1,0 +1,20 @@
+services:
+  app:
+    image: ${DATA_CHORD_IMAGE:?Set DATA_CHORD_IMAGE to the reviewed image digest}
+    environment:
+      - DATA_CHORD_PROFILE=portable
+      - DATA_CHORD_IDENTITY_SOURCE=trusted_proxy
+      - AWS_REGION=${AWS_REGION:-us-east-2}
+      - AWS_ACCESS_KEY_ID
+      - AWS_SECRET_ACCESS_KEY
+      - AWS_SESSION_TOKEN
+    volumes:
+      - data:/data
+
+volumes:
+  data:
+
+networks:
+  default:
+    name: ${DATA_CHORD_PROXY_NETWORK:-data-chord-proxy}
+    external: true

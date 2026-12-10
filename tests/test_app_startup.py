@@ -204,17 +204,18 @@ def test_local_development_can_use_shared_identity() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_portable_runtime_starts_without_aws_data_service_settings(tmp_path: Path) -> None:
+@pytest.mark.parametrize("identity_source", ["shared", "trusted_proxy"])
+def test_portable_runtime_starts_without_aws_data_service_settings(tmp_path: Path, identity_source: str) -> None:
     # Given a portable volume with an initialized standards database.
     _initialize_portable_standards(tmp_path / "standards.sqlite")
 
-    # When the application starts with only the portable profile and data directory.
+    # When the application starts in portable mode with the selected identity source.
     result = _run_import(
         "backend.app.main",
         {
             "DATA_CHORD_PROFILE": "portable",
             "DATA_CHORD_DATA_DIR": str(tmp_path),
-            "DATA_CHORD_IDENTITY_SOURCE": "shared",
+            "DATA_CHORD_IDENTITY_SOURCE": identity_source,
             "AWS_REGION": "us-east-2",
         },
     )
@@ -329,9 +330,17 @@ def test_importing_application_package_does_not_start_application() -> None:
         (
             {
                 "DATA_CHORD_PROFILE": "portable",
+                "DATA_CHORD_MODE": "demo",
                 "DATA_CHORD_IDENTITY_SOURCE": "trusted_proxy",
             },
-            "portable profile requires shared identity",
+            "demo mode requires shared identity",
+        ),
+        (
+            {
+                "DATA_CHORD_PROFILE": "portable",
+                "DATA_CHORD_IDENTITY_SOURCE": "signed_alb",
+            },
+            "portable profile requires shared or trusted_proxy identity",
         ),
         (
             {

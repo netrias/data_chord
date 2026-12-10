@@ -220,11 +220,13 @@ async def app_client(
 
     original_workflow_storage = deps_module._workflow_storage
     original_harmonization_job_service = deps_module._harmonization_job_service
+    original_workflow_cleanup = deps_module._workflow_cleanup
     original_get_workflow_storage = deps_module.get_workflow_storage
     test_workflow_storage = LocalWorkflowStorage(temp_storage._base_dir / "workflow_storage")
     deps_module._workflow_storage = test_workflow_storage
-    # Given each test has isolated storage, do not reuse the prior service.
+    # Bind services to this test's storage when the application first uses them.
     deps_module._harmonization_job_service = None
+    deps_module._workflow_cleanup = None
     deps_module.get_workflow_storage = lambda: test_workflow_storage
 
     try:
@@ -246,6 +248,7 @@ async def app_client(
         deps_module._workflow_storage = original_workflow_storage
         deps_module.get_workflow_storage = original_get_workflow_storage
         deps_module._harmonization_job_service = original_harmonization_job_service
+        deps_module._workflow_cleanup = original_workflow_cleanup
 
 
 @pytest.fixture
