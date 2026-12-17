@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -61,6 +62,14 @@ class ReferenceDataRepository(Protocol):
     def list_models(self) -> tuple[DataModelSummary, ...]: ...
 
     def load_model(self, version: DataModelVersionReference) -> ReferenceModel: ...
+
+    def load_node_cdes(self, version: DataModelVersionReference) -> Mapping[str, tuple[str, ...]]:
+        """Return declared nodes and their CDE keys for one exact model version."""
+        ...
+
+    def load_node_cde_descriptions(self, version: DataModelVersionReference) -> Mapping[str, Mapping[str, str]]:
+        """Return CDE descriptions by node and CDE key; missing descriptions become empty strings."""
+        ...
 
 
 __all__ = [

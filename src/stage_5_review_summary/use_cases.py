@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 import tempfile
 import zipfile
 from collections.abc import Generator
@@ -36,7 +37,9 @@ from src.domain.column_outcomes import (
 )
 from src.domain.columns import ColumnKey
 from src.domain.manifest import ManifestRow, ManifestSummary
+from src.domain.node_download import NodeCsv, build_node_csvs, node_suggestions
 from src.domain.pv_validation import check_value_conformance
+from src.domain.reference_data import ReferenceDataRepository
 from src.domain.review_overrides import (
     CellOverride,
     ReviewOverrideAction,
@@ -46,7 +49,7 @@ from src.domain.review_overrides import (
 from src.observability.events import performance_span
 from src.persistence.cde_mapping_document_store import CdeMappingUnreadableError, load_cde_mapping_json
 from src.persistence.manifest_reader import read_manifest_parquet
-from src.persistence.pv_manifest_store import ColumnPvSets, column_pv_sets
+from src.persistence.pv_manifest_store import ColumnPvSets, column_pv_sets, effective_column_cde_map
 from src.persistence.review_override_store import ReviewOverridesRecord
 from src.persistence.tabular_output import write_tabular_changes
 from src.persistence.workflow_artifacts import (
@@ -153,21 +156,24 @@ class PreparedReview:
 def prepare_review(
     file_id: str, uploads: UploadStorage, storage: WorkflowStorage, user: UserContext,
     expected_job_id: str | None = None,
+    *, reference_data_repository: ReferenceDataRepository,
 ) -> PreparedReview:
+    """Prepare a summary and ZIP for one review revision, with node suggestions when available."""
     try:
-        return _capture_review(file_id, uploads, storage, user, expected_job_id)
+        return _capture_review(file_id, uploads, storage, user, expected_job_id, reference_data_repository)
     except HarmonizationChangedError:
         # A concurrent save can finish during export. Retry once before asking for a refresh.
-        return _capture_review(file_id, uploads, storage, user, expected_job_id)
+        return _capture_review(file_id, uploads, storage, user, expected_job_id, reference_data_repository)
 
 
 def _capture_review(
     file_id: str, uploads: UploadStorage, storage: WorkflowStorage, user: UserContext,
-    expected_job_id: str | None = None,
+    expected_job_id: str | None,
+    reference_data_repository: ReferenceDataRepository,
 ) -> PreparedReview:
     inputs = _load_inputs(file_id, uploads, storage, user, expected_job_id)
     summary = _summary(inputs, storage, user, allow_partial=True)
-    package = _package_inputs(inputs, storage, user)
+    package = _package_inputs(inputs, storage, user, reference_data_repository)
     inputs.check_current(storage, user)
     summary.audit_warning = package.audit_warning
     return PreparedReview(inputs.ready.job.job.polling_job_id, summary, package)
@@ -224,15 +230,18 @@ def _partial_summary(
 
 def build_download_package(
     *, file_id: str, upload_storage: UploadStorage, workflow_storage: WorkflowStorage, user: UserContext,
+    reference_data_repository: ReferenceDataRepository,
 ) -> DownloadPackage:
+    """Package final reviewed data and applicable node CSVs for direct download callers."""
     inputs = _load_inputs(file_id, upload_storage, workflow_storage, user)
-    package = _package_inputs(inputs, workflow_storage, user)
+    package = _package_inputs(inputs, workflow_storage, user, reference_data_repository)
     inputs.check_current(workflow_storage, user)
     return package
 
 
 def _package_inputs(
     inputs: ReviewedInputs, storage: WorkflowStorage, user: UserContext,
+    reference_data_repository: ReferenceDataRepository,
 ) -> DownloadPackage:
     file_id = inputs.meta.file_id
     with _open_harmonized_path(storage, user, file_id) as path:
@@ -240,13 +249,29 @@ def _package_inputs(
         if not inputs.original.columns or not harmonized.columns:
             raise HarmonizationNotReadyError("The reviewed dataset could not be recovered.")
         final = _apply_review_overrides(harmonized, inputs.original, inputs.overrides)
+        node_files, suggestions, node_warning = _prepare_node_download(inputs, final, reference_data_repository)
         try:
             mapping_content = load_cde_mapping_json(file_id, storage, user)
         except CdeMappingUnreadableError:
             mapping_content = None
         return _create_zip_buffer(
             _download_base_name(inputs.meta, file_id), final, inputs.manifest, path, mapping_content, inputs.overrides,
+            node_files, suggestions, node_warning,
         )
+
+
+def _prepare_node_download(
+    inputs: ReviewedInputs, final: TabularDataset, repository: ReferenceDataRepository,
+) -> tuple[tuple[NodeCsv, ...], dict[str, object] | None, str | None]:
+    """Select optional node columns and suggestions; return a warning if their preparation fails."""
+    try:
+        descriptions = repository.load_node_cde_descriptions(inputs.ready.workflow.state.data_model_version)
+        column_cdes = effective_column_cde_map(inputs.ready.workflow)
+        files = build_node_csvs(final, {node: tuple(cdes) for node, cdes in descriptions.items()}, column_cdes)
+        return files, node_suggestions(files, column_cdes, descriptions, inputs.original), None
+    except Exception:
+        logging.getLogger(__name__).warning("Node suggestions unavailable for download", exc_info=True)
+        return (), None, _node_download_warning()
 
 
 def _build_history(
@@ -678,6 +703,10 @@ def _event_to_payload(event: ReviewOverrideEvent) -> dict[str, object]:
     }
 
 
+class _NodeFilesUnavailableError(Exception):
+    """Optional node outputs failed while being serialized or added to the ZIP."""
+
+
 def _create_zip_buffer(
     base_name: str,
     dataset: TabularDataset,
@@ -685,13 +714,63 @@ def _create_zip_buffer(
     template_path: Path | None = None,
     mapping_content: str | None = None,
     review_overrides: ReviewOverrides | None = None,
+    node_files: tuple[NodeCsv, ...] = (),
+    suggestions: dict[str, object] | None = None,
+    node_warning: str | None = None,
 ) -> DownloadPackage:
+    """Return a complete ZIP, rebuilding without all node outputs if writing any of them fails."""
+    try:
+        return _build_zip_buffer(
+            base_name, dataset, manifest, template_path, mapping_content, review_overrides,
+            node_files, suggestions, node_warning,
+        )
+    except _NodeFilesUnavailableError:
+        logging.getLogger(__name__).warning("Node ZIP outputs discarded after generation failure", exc_info=True)
+        return _build_zip_buffer(
+            base_name, dataset, manifest, template_path, mapping_content, review_overrides,
+            node_warning=_node_download_warning(),
+        )
+
+
+def _write_node_outputs(
+    archive: zipfile.ZipFile, files: tuple[NodeCsv, ...], suggestions: dict[str, object] | None,
+) -> None:
+    """Write optional node outputs; signal the caller to discard this ZIP if any write fails."""
+    try:
+        for file in files:
+            archive.writestr(file.archive_path, file.content)
+        if suggestions is not None:
+            archive.writestr("node_suggestions.json", json.dumps(suggestions, indent=2))
+    except Exception as exc:
+        raise _NodeFilesUnavailableError from exc
+
+
+def _node_download_warning() -> str:
+    """Explain that all node outputs were omitted while existing download files remain available."""
+    return (
+        "Node CSV files and node_suggestions.json could not be generated. "
+        "Your complete reviewed dataset and available audit files are included. Please retry the download."
+    )
+
+
+def _build_zip_buffer(
+    base_name: str,
+    dataset: TabularDataset,
+    manifest: ManifestSummary | None,
+    template_path: Path | None = None,
+    mapping_content: str | None = None,
+    review_overrides: ReviewOverrides | None = None,
+    node_files: tuple[NodeCsv, ...] = (),
+    suggestions: dict[str, object] | None = None,
+    node_warning: str | None = None,
+) -> DownloadPackage:
+    """Finish the reviewed file, node CSVs and available audit files before returning the ZIP."""
     missing = []
-    warning = None
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         temp_path = Path(f"{base_name}{dataset.source_format.suffix}")
         zf.writestr(temp_path.name, _tabular_bytes(dataset, template_path))
+        _write_node_outputs(zf, node_files, suggestions)
 
         history = _manifest_to_json(manifest, review_overrides) if manifest else None
         for suffix, label, content in [
@@ -703,16 +782,24 @@ def _create_zip_buffer(
                 missing.append(f"{label} ({filename})")
             else:
                 zf.writestr(filename, content)
-        if missing:
-            warning = (
-                "We couldn’t recover the " + " and ".join(missing) + " for this download. "
-                "Your reviewed dataset is included. If you need a complete audit, "
-                "you may need to run the workflow again."
-            )
+        warning = _download_warning(missing, node_warning)
+        if warning is not None:
             zf.writestr("AUDIT-WARNING.txt", warning + "\n")
 
     zip_buffer.seek(0)
     return DownloadPackage(base_name, zip_buffer, warning)
+
+
+def _download_warning(missing: list[str], node_warning: str | None) -> str | None:
+    """Combine optional node-generation and missing-audit warnings without losing either."""
+    warnings = [node_warning] if node_warning is not None else []
+    if missing:
+        warnings.append(
+            "We couldn’t recover the " + " and ".join(missing) + " for this download. "
+            "Your reviewed dataset is included. If you need a complete audit, "
+            "you may need to run the workflow again."
+        )
+    return "\n\n".join(warnings) if warnings else None
 
 
 def _tabular_bytes(dataset: TabularDataset, template_path: Path | None) -> bytes | str:

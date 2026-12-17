@@ -132,6 +132,20 @@ class DynamoDbReferenceDataRepository:
         except Exception as exc:
             raise ReferenceDataCorruptError("Reference model is malformed") from exc
 
+    def load_node_cdes(self, version: DataModelVersionReference) -> dict[str, tuple[str, ...]]:
+        """Read node memberships through the complete schema-2 reader and its integrity checks."""
+        return {node: tuple(cdes) for node, cdes in self.load_node_cde_descriptions(version).items()}
+
+    def load_node_cde_descriptions(self, version: DataModelVersionReference) -> dict[str, dict[str, str]]:
+        """Read CDE descriptions by node from a verified publication; replace null with an empty string."""
+        self._require_published_version(version)
+        model = self.load_cdes(version)
+        result: dict[str, dict[str, str]] = {node: {} for node in model.nodes}
+        for cde in model.cdes:
+            for relation in cde.node_relations:
+                result[relation.node_name][cde.cde_key] = relation.description or ""
+        return result
+
     def _query_partition(self, pk: str) -> list[Mapping[str, object]]:
         items: list[Mapping[str, object]] = []
         exclusive_start_key: object | None = None

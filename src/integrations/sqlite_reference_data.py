@@ -105,6 +105,17 @@ class SqliteReferenceDataRepository:
         except sqlite3.DatabaseError as exc:
             raise ReferenceDataUnavailableError("Reference data is unavailable") from exc
 
+    def load_node_cdes(self, version: DataModelVersionReference) -> dict[str, tuple[str, ...]]:
+        """Return no nodes for the flat SQLite format after confirming the model exists."""
+        self.load_model(version)
+        return {}
+
+
+    def load_node_cde_descriptions(self, version: DataModelVersionReference) -> dict[str, dict[str, str]]:
+        """Return no node-specific CDE descriptions because the flat SQLite format has no node relationships."""
+        self.load_model(version)
+        return {}
+
 
 class SqliteReferenceDataImporter:
     """Publish complete external versions in one SQLite transaction."""
