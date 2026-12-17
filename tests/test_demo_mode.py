@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Generator
 from io import BytesIO
 from pathlib import Path
@@ -161,7 +162,10 @@ async def test_demo_workflow_reaches_review_without_a_model_provider(
     assert download.headers["content-type"] == "application/zip"
     with ZipFile(BytesIO(download.content)) as archive:
         names = archive.namelist()
-    assert len(names) == 3
+        suggestions = json.loads(archive.read("node_suggestions.json"))
+    assert len(names) == 4
+    assert suggestions["assigned_nodes"] == []
+    assert suggestions["cdes_shared_across_nodes"] == {}
     assert any(name.endswith(".csv") for name in names)
     assert any(name.endswith("_manifest.json") for name in names)
     assert any(name.endswith("_cde_mapping.json") for name in names)

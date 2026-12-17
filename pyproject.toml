@@ -40,7 +40,7 @@ dev = [
     "pip>=26.2.2",  # patched vendored CA bundle for the development environment
     "pre-commit>=3.8",
     # transitive dep pin for security (CVE remediation)
-    "filelock>=3.20.1",  # CVE-2025-68146 (via virtualenv/pre-commit)
+    "filelock>=4.3.0",  # security fixes for the filelock 4.2.4 audit findings
     "virtualenv>=21.14.13",  # PYSEC-2026-4402
     "vulture>=2.16",
     "types-lxml>=2026.2.16",

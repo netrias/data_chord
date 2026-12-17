@@ -90,7 +90,10 @@ async def _run(client, content, filename, content_type, mappings):
         results.append(response)
     with zipfile.ZipFile(io.BytesIO(results[2].content)) as archive:
         names = archive.namelist()
-        assert len(names) == 3, names
+        assert len(names) == 4, names
+        suggestions = json.loads(archive.read("node_suggestions.json"))
+        assert suggestions["assigned_nodes"] == []
+        assert suggestions["cdes_shared_across_nodes"] == {}
         data = archive.read(next(n for n in names if n.endswith(filename[filename.rindex(".") :])))
         audit = json.loads(archive.read(next(n for n in names if n.endswith("_manifest.json"))))
     return Download(file_id, data, audit, results[1].json(), results[0].json())
