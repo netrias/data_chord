@@ -40,6 +40,17 @@ class FileReferenceDataRepository:
                 f"Reference model is not published: {version.data_model_key}/{version.external_version_number}"
             ) from exc
 
+    def load_node_cdes(self, version: DataModelVersionReference) -> dict[str, tuple[str, ...]]:
+        """Return no nodes for version-1 JSON after confirming the model exists."""
+        self.load_model(version)
+        return {}
+
+
+    def load_node_cde_descriptions(self, version: DataModelVersionReference) -> dict[str, dict[str, str]]:
+        """Return no node-specific CDE descriptions because version-1 JSON has no node relationships."""
+        self.load_model(version)
+        return {}
+
 
 def save_reference_models(path: Path, models: Sequence[ReferenceModel]) -> None:
     """Write stable JSON that can rebuild any target environment."""

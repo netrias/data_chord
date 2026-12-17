@@ -1,7 +1,7 @@
 """
 HTTP routes for summarizing harmonization results and generating downloads.
 
-Computes change statistics and packages final CSV with manifest for export.
+Computes change statistics and packages the full reviewed file, node CSVs and audit JSON.
 """
 
 from __future__ import annotations
@@ -52,8 +52,11 @@ def summarize_harmonized_results(payload: StageFiveRequest) -> StageFiveSummaryR
                         responses={200: {"content": {"multipart/form-data": {}}}})
 def review_with_download(payload: PreparedReviewRequest) -> StreamingResponse:
     """Send both parts of one verified revision. The browser owns the ZIP until the tab closes."""
-    review = prepare_review(payload.file_id, dependencies.get_upload_storage(), dependencies.get_workflow_storage(),
-                            dependencies.get_user_context(), payload.job_id)
+    review = prepare_review(
+        payload.file_id, dependencies.get_upload_storage(), dependencies.get_workflow_storage(),
+        dependencies.get_user_context(), payload.job_id,
+        reference_data_repository=dependencies.get_reference_data_repository(),
+    )
     boundary = uuid4().hex
     marker = f"--{boundary}".encode("ascii")
 
@@ -81,6 +84,7 @@ def download_harmonized_data(payload: StageFiveRequest) -> StreamingResponse:
         upload_storage=storage,
         workflow_storage=dependencies.get_workflow_storage(),
         user=dependencies.get_user_context(),
+        reference_data_repository=dependencies.get_reference_data_repository(),
     )
     return _create_streaming_response(download.base_name, download.content)
 

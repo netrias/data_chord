@@ -146,6 +146,8 @@ def mock_netrias_client() -> Generator[MagicMock]:
         DataModelSummary(model_key, "Test Data Model", [DataModelVersionInfo(version)]),
     )
     repository.load_model.return_value = reference_model
+    repository.load_node_cdes.return_value = {}
+    repository.load_node_cde_descriptions.return_value = {}
 
     def _successful_harmonization(**kwargs: object) -> HarmonizeResult:
         source_path = Path(str(kwargs["file_path"]))
