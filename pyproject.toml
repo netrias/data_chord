@@ -28,7 +28,9 @@ dependencies = [
 [project.optional-dependencies]
 local-inference = [
     "torch>=2.13.0",
-    "transformers>=5.15.1",
+    "transformers>=5.25.0",  # CVE-2026-145808
+    "httpx2>=2.12.0",  # security fixes for the Hugging Face Hub HTTP dependency
+    "httpcore2>=2.10.0",  # PYSEC-2026-3844
 ]
 dev = [
     "ruff>=0.6.5",
