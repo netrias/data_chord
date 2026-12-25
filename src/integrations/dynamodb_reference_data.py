@@ -132,6 +132,11 @@ class DynamoDbReferenceDataRepository:
         except Exception as exc:
             raise ReferenceDataCorruptError("Reference model is malformed") from exc
 
+    def load_published_cdes(self, version: DataModelVersionReference) -> FlatReferenceModel:
+        """Load full Auto-Model relationships after checking the sealed publication catalog."""
+        self._require_published_version(version)
+        return self.load_cdes(version)
+
     def _query_partition(self, pk: str) -> list[Mapping[str, object]]:
         items: list[Mapping[str, object]] = []
         exclusive_start_key: object | None = None

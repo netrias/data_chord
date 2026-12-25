@@ -107,6 +107,20 @@ The application guides you through five stages:
 See the [product guide](app.md) for the full workflow, output contents, and
 behavior that affects review decisions.
 
+### Optional Auto-Model downloads
+
+Standard downloads contain the reviewed dataset and available manifest and CDE
+mapping JSONs. Deployments using Auto-Model node relationships can opt in to
+additional files by setting `DATA_CHORD_ADDITIONAL_EXPORTER=auto_model` in the
+application environment. The integration requires the DynamoDB reference
+repository and adds `nodes/<node-name>.csv` and `node_suggestions.json`.
+The setting is disabled by default and ignored in demo mode.
+
+If an optional export fails, the standard download remains available with
+`AUDIT-WARNING.txt` and no partial additional files. Refresh the Review page to
+regenerate the ZIP; clicking Download again saves the package already cached
+by the browser.
+
 ## Run a tagged version from source
 
 This option runs the hosted data profile on your computer. It is for licensed
@@ -144,7 +158,7 @@ cp .env.example .env
 Start the application, then open <http://localhost:8000>:
 
 ```bash
-uv run uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+uv run uvicorn backend.app.main:app --host localhost --port 8000
 ```
 
 To update, fetch the tags, select another version, and install its locked

@@ -202,6 +202,7 @@ async def app_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> AsyncGenerator[AsyncClient]:
     """why: provide an async HTTP client for testing the full API."""
+    monkeypatch.setenv("DATA_CHORD_ADDITIONAL_EXPORTER", "")
     monkeypatch.setenv("DATA_CHORD_REFERENCE_TABLE", "test-reference-table")
     monkeypatch.setenv("DATA_CHORD_HARMONIZATION_CACHE_TABLE", "test-cache-table")
     monkeypatch.setenv("DATA_CHORD_CDE_RECOMMENDATION_CACHE_TABLE", "test-cde-cache-table")

@@ -132,6 +132,14 @@ def get_harmonization_method() -> HarmonizationMethod:
         raise ConfigurationError(f"{_DATA_CHORD_HARMONIZATION_METHOD_VAR} must be one of: {valid_methods}") from exc
 
 
+def get_additional_exporter_name() -> str | None:
+    """Select an optional client export; leave standard downloads unchanged by default."""
+    name = os.getenv("DATA_CHORD_ADDITIONAL_EXPORTER", "").strip().lower()
+    if name not in ("", "auto_model"):
+        raise ConfigurationError("DATA_CHORD_ADDITIONAL_EXPORTER must be empty or auto_model")
+    return name or None
+
+
 def get_agentic_workers() -> int:
     raw_workers = os.getenv(_DATA_CHORD_AGENTIC_WORKERS_VAR, str(_DEFAULT_AGENTIC_WORKERS))
     try:
@@ -251,6 +259,7 @@ def get_expected_alb_arn() -> str | None:
 def validate_required_config() -> None:
     """Validate all runtime configuration before service clients are created."""
     get_harmonization_method()
+    get_additional_exporter_name()
     profile = get_runtime_profile()
     mode = get_application_mode()
     if mode is ApplicationMode.DEMO and profile is not RuntimeProfile.PORTABLE:

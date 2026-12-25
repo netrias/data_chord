@@ -63,6 +63,7 @@ class ReferenceDataRepository(Protocol):
     def load_model(self, version: DataModelVersionReference) -> ReferenceModel: ...
 
 
+
 __all__ = [
     "ReferenceDataCorruptError",
     "ReferenceDataError",

@@ -62,6 +62,21 @@ The DynamoDB adapter validates the schema-2 catalog and gives mapping and
 harmonization a flat model with one record and approved-value set per CDE.
 Optional node metadata stays in the integration.
 
+Client-specific download files use an optional callable selected in
+`src/app/dependencies.py`. Stage 5 supplies a generic `ExportContext` containing
+the source and reviewed datasets, model version, and confirmed CDE mappings,
+then writes the returned `ExportFile` objects. Stage 5 has no node-specific
+reference methods or file-generation decisions.
+
+`src/integrations/auto_model_export.py` owns node assignment, CSV serialization,
+and suggestions JSON. It loads the complete Auto-Model representation through
+`load_published_cdes()`, which retains the existing catalog publication checks
+and model integrity checks. Repository initialization is deferred until the
+export callable runs inside Stage 5's protected operation. Any failure during
+initialization, generation, or ZIP writing discards all additional files and
+rebuilds the standard package with a warning. With no exporter configured,
+standard exports perform no additional reference-data reads.
+
 ## Workflow
 
 ### 1. Upload and analyze

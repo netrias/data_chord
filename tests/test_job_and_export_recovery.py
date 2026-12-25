@@ -122,7 +122,7 @@ async def test_accepted_job_preserves_owner_upload_and_result(app_client, monkey
     "missing_history,missing_mapping", [(False, False), (True, False), (False, True), (True, True)]
 )
 async def test_partial_audit_download(app_client, tmp_path, missing_history, missing_mapping):
-    # Given a successful browser workflow with all three audit/export artifacts and no overrides.
+    # Given a successful browser workflow with its data and both stored audit artifacts, and no overrides.
     file_id = await upload_content(app_client, b"diagnosis\nLung Cancer\n", "verification.csv")
     analyzed = await app_client.post(
         "/stage-1/analyze",
@@ -161,7 +161,7 @@ async def test_partial_audit_download(app_client, tmp_path, missing_history, mis
     review = ReviewPackage.read(await app_client.post("/stage-5/review", json={"file_id": file_id}))
     body = review.summary
 
-    # Then the ZIP contains the reviewed data and exactly the recoverable audit files.
+    # Then the ZIP contains reviewed data and exactly the recoverable audit files.
     with ZipFile(BytesIO(review.archive)) as archive:
         names = archive.namelist()
         (dataset,) = [name for name in names if name.endswith(".csv")]

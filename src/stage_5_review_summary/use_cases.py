@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 import tempfile
 import zipfile
 from collections.abc import Generator
@@ -35,6 +36,7 @@ from src.domain.column_outcomes import (
     summarize_column_outcomes,
 )
 from src.domain.columns import ColumnKey
+from src.domain.download_export import AdditionalExporter, ExportContext
 from src.domain.manifest import ManifestRow, ManifestSummary
 from src.domain.pv_validation import check_value_conformance
 from src.domain.review_overrides import (
@@ -46,7 +48,7 @@ from src.domain.review_overrides import (
 from src.observability.events import performance_span
 from src.persistence.cde_mapping_document_store import CdeMappingUnreadableError, load_cde_mapping_json
 from src.persistence.manifest_reader import read_manifest_parquet
-from src.persistence.pv_manifest_store import ColumnPvSets, column_pv_sets
+from src.persistence.pv_manifest_store import ColumnPvSets, column_pv_sets, effective_column_cde_map
 from src.persistence.review_override_store import ReviewOverridesRecord
 from src.persistence.tabular_output import write_tabular_changes
 from src.persistence.workflow_artifacts import (
@@ -153,21 +155,24 @@ class PreparedReview:
 def prepare_review(
     file_id: str, uploads: UploadStorage, storage: WorkflowStorage, user: UserContext,
     expected_job_id: str | None = None,
+    *, additional_exporter: AdditionalExporter | None = None,
 ) -> PreparedReview:
+    """Prepare a summary and ZIP for one review revision, with optional integration files."""
     try:
-        return _capture_review(file_id, uploads, storage, user, expected_job_id)
+        return _capture_review(file_id, uploads, storage, user, expected_job_id, additional_exporter)
     except HarmonizationChangedError:
         # A concurrent save can finish during export. Retry once before asking for a refresh.
-        return _capture_review(file_id, uploads, storage, user, expected_job_id)
+        return _capture_review(file_id, uploads, storage, user, expected_job_id, additional_exporter)
 
 
 def _capture_review(
     file_id: str, uploads: UploadStorage, storage: WorkflowStorage, user: UserContext,
-    expected_job_id: str | None = None,
+    expected_job_id: str | None,
+    additional_exporter: AdditionalExporter | None = None,
 ) -> PreparedReview:
     inputs = _load_inputs(file_id, uploads, storage, user, expected_job_id)
     summary = _summary(inputs, storage, user, allow_partial=True)
-    package = _package_inputs(inputs, storage, user)
+    package = _package_inputs(inputs, storage, user, additional_exporter)
     inputs.check_current(storage, user)
     summary.audit_warning = package.audit_warning
     return PreparedReview(inputs.ready.job.job.polling_job_id, summary, package)
@@ -224,15 +229,18 @@ def _partial_summary(
 
 def build_download_package(
     *, file_id: str, upload_storage: UploadStorage, workflow_storage: WorkflowStorage, user: UserContext,
+    additional_exporter: AdditionalExporter | None = None,
 ) -> DownloadPackage:
+    """Package final reviewed data, audit evidence, and optional integration files."""
     inputs = _load_inputs(file_id, upload_storage, workflow_storage, user)
-    package = _package_inputs(inputs, workflow_storage, user)
+    package = _package_inputs(inputs, workflow_storage, user, additional_exporter)
     inputs.check_current(workflow_storage, user)
     return package
 
 
 def _package_inputs(
     inputs: ReviewedInputs, storage: WorkflowStorage, user: UserContext,
+    additional_exporter: AdditionalExporter | None = None,
 ) -> DownloadPackage:
     file_id = inputs.meta.file_id
     with _open_harmonized_path(storage, user, file_id) as path:
@@ -246,6 +254,10 @@ def _package_inputs(
             mapping_content = None
         return _create_zip_buffer(
             _download_base_name(inputs.meta, file_id), final, inputs.manifest, path, mapping_content, inputs.overrides,
+            additional_exporter, ExportContext(
+                inputs.ready.workflow.state.data_model_version, inputs.original, final,
+                effective_column_cde_map(inputs.ready.workflow),
+            ) if additional_exporter is not None else None,
         )
 
 
@@ -678,6 +690,10 @@ def _event_to_payload(event: ReviewOverrideEvent) -> dict[str, object]:
     }
 
 
+class _AdditionalExportError(Exception):
+    """An optional integration failed during initialization, generation, or ZIP writing."""
+
+
 def _create_zip_buffer(
     base_name: str,
     dataset: TabularDataset,
@@ -685,13 +701,68 @@ def _create_zip_buffer(
     template_path: Path | None = None,
     mapping_content: str | None = None,
     review_overrides: ReviewOverrides | None = None,
+    additional_exporter: AdditionalExporter | None = None,
+    export_context: ExportContext | None = None,
+    export_warning: str | None = None,
 ) -> DownloadPackage:
+    """Return a complete ZIP or rebuild with standard files only after an optional export fails."""
+    try:
+        return _build_zip_buffer(
+            base_name, dataset, manifest, template_path, mapping_content, review_overrides,
+            additional_exporter, export_context, export_warning,
+        )
+    except _AdditionalExportError:
+        logging.getLogger(__name__).warning("Additional export discarded after generation failure", exc_info=True)
+        return _build_zip_buffer(
+            base_name, dataset, manifest, template_path, mapping_content, review_overrides,
+            export_warning=_additional_export_warning(),
+        )
+
+
+def _write_additional_exports(
+    archive: zipfile.ZipFile, exporter: AdditionalExporter | None, context: ExportContext | None,
+) -> None:
+    """Protect the entire optional export operation, including lazy initialization and ZIP writes."""
+    if exporter is None:
+        return
+    try:
+        if context is None:
+            raise ValueError("Additional export context is required")
+        for file in exporter(context):
+            archive.writestr(file.archive_path, file.content)
+    except Exception as exc:
+        raise _AdditionalExportError from exc
+
+
+def _additional_export_warning() -> str:
+    """Explain how to regenerate optional files rather than resave the browser's cached ZIP."""
+    return (
+        "Additional export files could not be generated and were omitted. "
+        "For Auto-Model downloads, this includes node CSVs and node_suggestions.json. "
+        "Your complete reviewed dataset and available audit files are included. "
+        "Please refresh the Review page to regenerate the download. "
+        "For the specific cause of error, check the application server logs or ask your administrator to check them."
+    )
+
+
+def _build_zip_buffer(
+    base_name: str,
+    dataset: TabularDataset,
+    manifest: ManifestSummary | None,
+    template_path: Path | None = None,
+    mapping_content: str | None = None,
+    review_overrides: ReviewOverrides | None = None,
+    additional_exporter: AdditionalExporter | None = None,
+    export_context: ExportContext | None = None,
+    export_warning: str | None = None,
+) -> DownloadPackage:
+    """Finish standard download files and optional integration files before returning the ZIP."""
     missing = []
-    warning = None
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         temp_path = Path(f"{base_name}{dataset.source_format.suffix}")
         zf.writestr(temp_path.name, _tabular_bytes(dataset, template_path))
+        _write_additional_exports(zf, additional_exporter, export_context)
 
         history = _manifest_to_json(manifest, review_overrides) if manifest else None
         for suffix, label, content in [
@@ -703,16 +774,24 @@ def _create_zip_buffer(
                 missing.append(f"{label} ({filename})")
             else:
                 zf.writestr(filename, content)
-        if missing:
-            warning = (
-                "We couldn’t recover the " + " and ".join(missing) + " for this download. "
-                "Your reviewed dataset is included. If you need a complete audit, "
-                "you may need to run the workflow again."
-            )
+        warning = _download_warning(missing, export_warning)
+        if warning is not None:
             zf.writestr("AUDIT-WARNING.txt", warning + "\n")
 
     zip_buffer.seek(0)
     return DownloadPackage(base_name, zip_buffer, warning)
+
+
+def _download_warning(missing: list[str], export_warning: str | None) -> str | None:
+    """Combine optional export and missing-audit warnings without losing either."""
+    warnings = [export_warning] if export_warning is not None else []
+    if missing:
+        warnings.append(
+            "We couldn’t recover the " + " and ".join(missing) + " for this download. "
+            "Your reviewed dataset is included. If you need a complete audit, "
+            "you may need to run the workflow again."
+        )
+    return "\n\n".join(warnings) if warnings else None
 
 
 def _tabular_bytes(dataset: TabularDataset, template_path: Path | None) -> bytes | str:
