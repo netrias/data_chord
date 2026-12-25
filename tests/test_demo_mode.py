@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Generator
 from io import BytesIO
 from pathlib import Path
@@ -80,11 +79,14 @@ async def test_demo_stage_one_shows_one_locked_ready_file(demo_runtime: Path) ->
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("export_setting", ["", "auto_model"])
 async def test_demo_workflow_reaches_review_without_a_model_provider(
     demo_runtime: Path,
     monkeypatch: pytest.MonkeyPatch,
+    export_setting: str,
 ) -> None:
-    # Given the packaged demo and provider calls that fail if reached.
+    # Given the packaged demo, optional export configuration, and forbidden model-provider calls.
+    monkeypatch.setenv("DATA_CHORD_ADDITIONAL_EXPORTER", export_setting)
     await prepare_demo_runtime()
 
     def _reject_provider_client(
@@ -162,10 +164,6 @@ async def test_demo_workflow_reaches_review_without_a_model_provider(
     assert download.headers["content-type"] == "application/zip"
     with ZipFile(BytesIO(download.content)) as archive:
         names = archive.namelist()
-        suggestions = json.loads(archive.read("node_suggestions.json"))
-    assert len(names) == 4
-    assert suggestions["assigned_nodes"] == []
-    assert suggestions["cdes_shared_across_nodes"] == {}
-    assert any(name.endswith(".csv") for name in names)
-    assert any(name.endswith("_manifest.json") for name in names)
-    assert any(name.endswith("_cde_mapping.json") for name in names)
+    dataset_name = next(name for name in names if name.endswith(".csv"))
+    base_name = dataset_name.removesuffix(".csv")
+    assert sorted(names) == sorted([dataset_name, f"{base_name}_manifest.json", f"{base_name}_cde_mapping.json"])

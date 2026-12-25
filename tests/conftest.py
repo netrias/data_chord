@@ -146,8 +146,6 @@ def mock_netrias_client() -> Generator[MagicMock]:
         DataModelSummary(model_key, "Test Data Model", [DataModelVersionInfo(version)]),
     )
     repository.load_model.return_value = reference_model
-    repository.load_node_cdes.return_value = {}
-    repository.load_node_cde_descriptions.return_value = {}
 
     def _successful_harmonization(**kwargs: object) -> HarmonizeResult:
         source_path = Path(str(kwargs["file_path"]))
@@ -204,6 +202,7 @@ async def app_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> AsyncGenerator[AsyncClient]:
     """why: provide an async HTTP client for testing the full API."""
+    monkeypatch.setenv("DATA_CHORD_ADDITIONAL_EXPORTER", "")
     monkeypatch.setenv("DATA_CHORD_REFERENCE_TABLE", "test-reference-table")
     monkeypatch.setenv("DATA_CHORD_HARMONIZATION_CACHE_TABLE", "test-cache-table")
     monkeypatch.setenv("DATA_CHORD_CDE_RECOMMENDATION_CACHE_TABLE", "test-cde-cache-table")

@@ -1,7 +1,6 @@
 """Red/green probes for accepted job durability and the documented export inventory."""
 
 import asyncio
-import json
 from io import BytesIO
 from zipfile import ZipFile
 
@@ -162,16 +161,13 @@ async def test_partial_audit_download(app_client, tmp_path, missing_history, mis
     review = ReviewPackage.read(await app_client.post("/stage-5/review", json={"file_id": file_id}))
     body = review.summary
 
-    # Then the ZIP contains reviewed data, node suggestions, and exactly the recoverable audit files.
+    # Then the ZIP contains reviewed data and exactly the recoverable audit files.
     with ZipFile(BytesIO(review.archive)) as archive:
         names = archive.namelist()
         (dataset,) = [name for name in names if name.endswith(".csv")]
         assert archive.read(dataset).decode().splitlines() == ["diagnosis", "Lung Cancer"]
         base = dataset.removesuffix(".csv")
-        expected = {dataset, "node_suggestions.json"}
-        suggestions = json.loads(archive.read("node_suggestions.json"))
-        assert suggestions["assigned_nodes"] == []
-        assert suggestions["cdes_shared_across_nodes"] == {}
+        expected = {dataset}
         if not missing_history:
             expected.add(f"{base}_manifest.json")
         if not missing_mapping:

@@ -18,6 +18,7 @@ from src.integrations.sqlite_reference_data import SqliteReferenceDataImporter
 from src.paths import PROJECT_ROOT
 
 _RUNTIME_CONFIG_NAMES = (
+    "DATA_CHORD_ADDITIONAL_EXPORTER",
     "DATA_CHORD_AGENTIC_WORKERS",
     "DATA_CHORD_API_KEY",
     "DATA_CHORD_MAX_ACTIVE_JOBS",

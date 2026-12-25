@@ -1,7 +1,7 @@
 """
 HTTP routes for summarizing harmonization results and generating downloads.
 
-Computes change statistics and packages the full reviewed file, node CSVs and audit JSON.
+Computes change statistics and packages reviewed data, audit JSON, and optional integration files.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ def review_with_download(payload: PreparedReviewRequest) -> StreamingResponse:
     review = prepare_review(
         payload.file_id, dependencies.get_upload_storage(), dependencies.get_workflow_storage(),
         dependencies.get_user_context(), payload.job_id,
-        reference_data_repository=dependencies.get_reference_data_repository(),
+        additional_exporter=dependencies.get_additional_exporter(),
     )
     boundary = uuid4().hex
     marker = f"--{boundary}".encode("ascii")
@@ -84,7 +84,7 @@ def download_harmonized_data(payload: StageFiveRequest) -> StreamingResponse:
         upload_storage=storage,
         workflow_storage=dependencies.get_workflow_storage(),
         user=dependencies.get_user_context(),
-        reference_data_repository=dependencies.get_reference_data_repository(),
+        additional_exporter=dependencies.get_additional_exporter(),
     )
     return _create_streaming_response(download.base_name, download.content)
 

@@ -7,6 +7,7 @@ Axis of change: service wiring and lifecycle. Stages depend on getters, not cons
 from __future__ import annotations
 
 import logging
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -15,9 +16,13 @@ from src.app.harmonization_workflow import HarmonizationWorkflow
 from src.auth.user_context import current_user_context
 from src.cde_recommend.result_cache import DynamoRecommendationCache, EmptyRecommendationCache
 from src.domain.cde_recommendation import CdeRecommender
+from src.domain.data_model_version_reference import DataModelVersionReference
+from src.domain.download_export import AdditionalExporter
 from src.domain.harmonization_cache import EmptyHarmonizationCache, HarmonizationCache
 from src.domain.reference_data import ReferenceDataError, ReferenceDataRepository
 from src.integrations.agentic_harmonize import AgenticHarmonizeConfig, AgenticTermHarmonizer
+from src.integrations.auto_model_export import export_auto_model_files
+from src.integrations.auto_model_reference import FlatReferenceModel
 from src.integrations.bedrock_cde_ranker import (
     BedrockCandidateRanker,
     BedrockCandidateRankerConfig,
@@ -47,6 +52,7 @@ from src.settings import (
     HarmonizationMethod,
     RuntimeProfile,
     StorageBackend,
+    get_additional_exporter_name,
     get_agentic_workers,
     get_application_mode,
     get_aws_region,
@@ -208,6 +214,21 @@ def get_reference_data_repository() -> ReferenceDataRepository:
             resource = cast(DynamoResource, boto3.resource("dynamodb", region_name=get_aws_region()))
             _reference_data_repository = DynamoDbReferenceDataRepository(resource.Table(get_reference_table_name()))
     return _reference_data_repository
+
+
+def get_additional_exporter() -> AdditionalExporter | None:
+    """Select a client export without constructing its repository; demos use standard downloads."""
+    if get_additional_exporter_name() is None or get_application_mode() is ApplicationMode.DEMO:
+        return None
+    return partial(export_auto_model_files, load_auto_model=_load_auto_model_for_export)
+
+
+def _load_auto_model_for_export(model_version: DataModelVersionReference) -> FlatReferenceModel:
+    """Initialize and read Auto-Model only inside the optional export's protected execution."""
+    reference_repository = get_reference_data_repository()
+    if not isinstance(reference_repository, DynamoDbReferenceDataRepository):
+        raise ConfigurationError("Auto-Model export requires a DynamoDB reference repository")
+    return reference_repository.load_published_cdes(model_version)
 
 
 def get_harmonization_cache() -> HarmonizationCache:

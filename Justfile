@@ -62,10 +62,10 @@ e2e-install:
 	./node_modules/.bin/playwright install
 
 app:
-	uv run uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+	uv run uvicorn backend.app.main:app --host localhost --port 8000
 
 app-reload:
-	DEV_MODE=true uv run uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload --reload-exclude .venv
+	DEV_MODE=true uv run uvicorn backend.app.main:app --host localhost --port 8000 --reload --reload-exclude .venv
 
 # Compatibility alias for the isolated container demo.
 demo: demo-docker

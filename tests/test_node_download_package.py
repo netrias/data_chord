@@ -11,19 +11,20 @@ from zipfile import ZipFile
 
 import pytest
 from botocore.exceptions import EndpointConnectionError
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 from netrias_client import TabularFormat, dataset_from_rows, read_tabular, write_tabular
 
 import src.app.dependencies as dependencies
-import src.domain.node_download as node_download
-import src.stage_5_review_summary.use_cases as review_use_cases
+import src.integrations.auto_model_export as auto_model_export
 from src.domain.columns import column_key_from_string
 from src.domain.data_model_version_reference import DataModelVersionReference
+from src.domain.download_export import ExportContext, ExportFile
 from src.domain.manifest import ColumnMappingManifest, ColumnMappingRecord
 from src.domain.workflow_state import ConfirmedMappingChoices, WorkflowState
 from src.integrations.dynamodb_reference_data import DynamoDbReferenceDataRepository
 from src.persistence.workflow_state_store import load_workflow_state, save_initial_workflow_state
 from src.storage import UploadStorage, WorkflowFile
+from tests.auto_model_export_fixtures import node_table
 from tests.conftest import (
     TEST_TARGET_EXTERNAL_VERSION_NUMBER,
     TEST_TARGET_SCHEMA,
@@ -35,7 +36,12 @@ from tests.conftest import (
     upload_content,
 )
 from tests.review_package import ReviewPackage
-from tests.test_dynamodb_node_download import node_table
+
+
+@pytest.fixture(autouse=True)
+def enable_auto_model_export(app_client: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opt node-package tests into the Auto-Model integration without changing generic test defaults."""
+    monkeypatch.setenv("DATA_CHORD_ADDITIONAL_EXPORTER", "auto_model")
 
 
 def _select_node_mappings(file_id: str) -> None:
@@ -58,19 +64,20 @@ def _select_node_mappings(file_id: str) -> None:
     save_initial_workflow_state(dependencies.get_workflow_storage(), dependencies.get_user_context(), state)
 
 
-def _save_mapping(file_id: str, output_header: str = "stage") -> None:
+def _save_mapping(file_id: str, output_header: str = "stage") -> dict[str, object]:
     """Save the mapping artifact used by the completed test workflow."""
+    mapping_document: dict[str, object] = {
+        "file_id": file_id, "generated_at": "2026-12-11T00:00:00+00:00",
+        "data_model_key": "CCDI", "external_version_number": "11.0.4",
+        "mappings": [{
+            "column_key": "col_0000", "source_column_name": output_header, "output_column_name": output_header,
+            "cde_key": "stage", "mapping_source": "user_override", "maps_values": True,
+        }],
+    }
     dependencies.get_workflow_storage().write_json(
-        dependencies.get_user_context(), file_id, WorkflowFile.CDE_MAPPING,
-        {
-            "file_id": file_id, "generated_at": "2026-12-11T00:00:00+00:00",
-            "data_model_key": "CCDI", "external_version_number": "11.0.4",
-            "mappings": [{
-                "column_key": "col_0000", "source_column_name": output_header, "output_column_name": output_header,
-                "cde_key": "stage", "mapping_source": "user_override", "maps_values": True,
-            }],
-        },
+        dependencies.get_user_context(), file_id, WorkflowFile.CDE_MAPPING, mapping_document,
     )
+    return mapping_document
 
 
 def _use_dynamodb_nodes(file_id: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -105,7 +112,7 @@ async def test_download_keeps_full_file_and_adds_csvs_and_node_names(
     write_tabular(harmonized_path, dataset, template_path=meta.saved_path)
     _select_node_mappings(file_id)
     store_test_completed_harmonization(temp_storage, file_id, harmonized_path)
-    _save_mapping(file_id, output_header)
+    expected_mapping = _save_mapping(file_id, output_header)
     _use_dynamodb_nodes(file_id, monkeypatch)
 
     # When the production endpoint builds and returns the ZIP using paginated DynamoDB metadata.
@@ -116,10 +123,17 @@ async def test_download_keeps_full_file_and_adds_csvs_and_node_names(
     archive_bytes = ReviewPackage.read(response).archive if endpoint.endswith("review") else response.content
     with ZipFile(io.BytesIO(archive_bytes)) as archive:
         names = archive.namelist()
-        assert any("/" not in name and name.endswith(source_format.suffix) for name in names)
-        assert sorted(name for name in names if name.startswith("nodes/")) == [
-            "nodes/diagnosis.csv", "nodes/sample.csv",
-        ]
+        full_name = next(name for name in names if "/" not in name and name.endswith(source_format.suffix))
+        base_name = full_name.removesuffix(source_format.suffix)
+        assert sorted(names) == sorted([
+            full_name, f"{base_name}_cde_mapping.json", "nodes/diagnosis.csv", "nodes/sample.csv",
+            "node_suggestions.json", "AUDIT-WARNING.txt",
+        ])
+        exported_path = tmp_path / f"exported{source_format.suffix}"
+        exported_path.write_bytes(archive.read(full_name))
+        exported_dataset = read_tabular(exported_path)
+        assert exported_dataset.headers == headers
+        assert exported_dataset.rows == rows
         assert list(csv.reader(io.StringIO(archive.read("nodes/diagnosis.csv").decode()))) == [
             ["type", output_header], ["diagnosis", "I"], ["diagnosis", ""],
         ]
@@ -141,53 +155,58 @@ async def test_download_keeps_full_file_and_adds_csvs_and_node_names(
             {"source_columns": [output_header], "node_name": "sample", "cde_desc": "sample stage description"},
         ]},
     }
-    assert "assigned_nodes" not in mapping
-    assert "cdes_shared_across_nodes" not in mapping
-    assert "nodes" not in mapping
-    assert mapping["mappings"][0]["cde_key"] == "stage"
+    assert mapping == expected_mapping
     stored = dependencies.get_workflow_storage().read_json(
         dependencies.get_user_context(), file_id, WorkflowFile.CDE_MAPPING,
     )
-    assert stored is not None and isinstance(stored.data, dict)
-    assert "nodes" not in stored.data
-    assert "assigned_nodes" not in stored.data
-    assert "cdes_shared_across_nodes" not in stored.data
+    assert stored is not None
+    assert stored.data == expected_mapping
 
 
 @pytest.mark.asyncio
-async def test_download_without_nodes_keeps_full_file_and_empty_node_list(
-    app_client: AsyncClient, temp_storage: UploadStorage,
+@pytest.mark.parametrize("endpoint", ["/stage-5/download", "/stage-5/review"])
+async def test_standard_download_has_no_additional_files_or_reference_lookups(
+    app_client: AsyncClient, temp_storage: UploadStorage, monkeypatch: pytest.MonkeyPatch, endpoint: str,
 ) -> None:
-    """Given a schema without nodes, when downloading, then the full file remains available."""
-    # Given a completed workflow and the reference fixture's explicit empty node mapping.
+    """Given no exporter, when downloading, then standard files remain unchanged without reference reads."""
+    # Given a completed workflow with optional exports disabled and a repository factory that must not be called.
+    monkeypatch.delenv("DATA_CHORD_ADDITIONAL_EXPORTER")
     file_id = await upload_content(app_client, create_csv_content([["stage"], ["I"]]), "data.csv")
     meta = temp_storage.load(file_id)
     assert meta is not None
     path = create_harmonized_csv(temp_storage, file_id, meta.saved_path, {})
     store_test_completed_harmonization(temp_storage, file_id, path)
-    _save_mapping(file_id)
+    expected_mapping = _save_mapping(file_id)
+    create_manifest_for_file(temp_storage, file_id, meta.saved_path, {0: {"stage": "I"}})
 
-    # When the existing download button endpoint is called.
-    response = await app_client.post("/stage-5/download", json={"file_id": file_id})
+    repository_factory = Mock(side_effect=AssertionError("Standard downloads must not initialize reference data"))
+    monkeypatch.setattr(dependencies, "get_reference_data_repository", repository_factory)
+    export_context_factory = Mock(side_effect=AssertionError("Standard downloads must not prepare optional exports"))
+    monkeypatch.setattr("src.stage_5_review_summary.use_cases.ExportContext", export_context_factory)
 
-    # Then no node folder is emitted, suggestions list no nodes, and the mapping document stays unchanged.
+    # When the production Review or direct Download endpoint prepares the package.
+    response = await app_client.post(endpoint, json={"file_id": file_id})
+
+    # Then only the three standard files are returned and no reference repository is initialized.
+    repository_factory.assert_not_called()
+    export_context_factory.assert_not_called()
     assert response.status_code == 200, response.text
-    with ZipFile(io.BytesIO(response.content)) as archive:
-        assert not any(name.startswith("nodes/") for name in archive.namelist())
-        assert any(name.endswith(".csv") for name in archive.namelist())
-        mapping_name = next(name for name in archive.namelist() if name.endswith("_cde_mapping.json"))
+    archive_bytes = ReviewPackage.read(response).archive if endpoint.endswith("review") else response.content
+    with ZipFile(io.BytesIO(archive_bytes)) as archive:
+        names = archive.namelist()
+        full_name = next(name for name in names if name.endswith(".csv"))
+        base_name = full_name.removesuffix(".csv")
+        mapping_name = f"{base_name}_cde_mapping.json"
+        assert sorted(names) == sorted([full_name, mapping_name, f"{base_name}_manifest.json"])
+        assert list(csv.reader(io.StringIO(archive.read(full_name).decode()))) == [["stage"], ["I"]]
         mapping = json.loads(archive.read(mapping_name))
-        suggestions = json.loads(archive.read("node_suggestions.json"))
-        assert suggestions["assigned_nodes"] == []
-        assert suggestions["cdes_shared_across_nodes"] == {}
-        assert "assigned_nodes" not in mapping
-        assert "cdes_shared_across_nodes" not in mapping
-        assert "nodes" not in mapping
+        assert mapping == expected_mapping
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", ["/stage-5/download", "/stage-5/review"])
 async def test_node_files_include_final_reviewed_values(
-    app_client: AsyncClient, temp_storage: UploadStorage, monkeypatch: pytest.MonkeyPatch,
+    app_client: AsyncClient, temp_storage: UploadStorage, monkeypatch: pytest.MonkeyPatch, endpoint: str,
 ) -> None:
     """Given a review decision, when downloading, then every node copy uses that value."""
     # Given harmonization changed alpha to beta and the reviewer chose gamma.
@@ -207,17 +226,22 @@ async def test_node_files_include_final_reviewed_values(
     _use_dynamodb_nodes(file_id, monkeypatch)
 
     # When the completed ZIP is downloaded.
-    response = await app_client.post("/stage-5/download", json={"file_id": file_id})
+    response = await app_client.post(endpoint, json={"file_id": file_id})
 
     # Then both node copies contain the reviewed value, matching the complete data file.
     assert response.status_code == 200, response.text
-    with ZipFile(io.BytesIO(response.content)) as archive:
+    archive_bytes = ReviewPackage.read(response).archive if endpoint.endswith("review") else response.content
+    with ZipFile(io.BytesIO(archive_bytes)) as archive:
         for node in ("diagnosis", "sample"):
             rows = list(csv.DictReader(io.StringIO(archive.read(f"nodes/{node}.csv").decode())))
             assert rows == [{"type": node, "stage": "gamma"}]
         full_name = next(name for name in archive.namelist() if "/" not in name and name.endswith(".csv"))
         assert list(csv.DictReader(io.StringIO(archive.read(full_name).decode()))) == [{"stage": "gamma"}]
-        assert not any(name.endswith("_cde_mapping.json") for name in archive.namelist())
+        base_name = full_name.removesuffix(".csv")
+        assert sorted(archive.namelist()) == sorted([
+            full_name, f"{base_name}_manifest.json", "nodes/diagnosis.csv", "nodes/sample.csv",
+            "node_suggestions.json", "AUDIT-WARNING.txt",
+        ])
         suggestions = json.loads(archive.read("node_suggestions.json"))
         assert suggestions["assigned_nodes"] == ["diagnosis", "sample"]
         assert suggestions["cdes_shared_across_nodes"]["stage"] == [
@@ -233,7 +257,7 @@ async def test_missing_model_definitions_keep_existing_download_with_warning(
 ) -> None:
     """Given unavailable node metadata, when downloading, then existing files and a warning are returned."""
     # Given a completed workflow whose selected model version is absent from DynamoDB.
-    from tests.test_flat_dynamodb_reference_data import Table as FakeTable
+    from tests.test_flat_dynamodb_reference_data import Table as MockTable
 
     file_id = await upload_content(app_client, create_csv_content([["stage"], ["I"]]), "data.csv")
     meta = temp_storage.load(file_id)
@@ -241,7 +265,7 @@ async def test_missing_model_definitions_keep_existing_download_with_warning(
     path = create_harmonized_csv(temp_storage, file_id, meta.saved_path, {})
     store_test_completed_harmonization(temp_storage, file_id, path)
     _save_mapping(file_id)
-    repository = DynamoDbReferenceDataRepository(FakeTable())
+    repository = DynamoDbReferenceDataRepository(MockTable())
     create_manifest_for_file(temp_storage, file_id, meta.saved_path, {0: {"stage": "I"}})
     monkeypatch.setattr(dependencies, "get_reference_data_repository", lambda: repository)
 
@@ -253,23 +277,27 @@ async def test_missing_model_definitions_keep_existing_download_with_warning(
     archive_bytes = ReviewPackage.read(response).archive if endpoint.endswith("review") else response.content
     with ZipFile(io.BytesIO(archive_bytes)) as archive:
         names = archive.namelist()
-        assert any(name.endswith(".csv") for name in names)
-        assert any(name.endswith("_cde_mapping.json") for name in names)
-        assert any(name.endswith("_manifest.json") for name in names)
-        assert not any(name.startswith("nodes/") for name in names)
-        assert "node_suggestions.json" not in names
+        full_name = next(name for name in names if name.endswith(".csv"))
+        base_name = full_name.removesuffix(".csv")
+        assert sorted(names) == sorted([
+            full_name, f"{base_name}_cde_mapping.json", f"{base_name}_manifest.json", "AUDIT-WARNING.txt",
+        ])
         assert "could not be generated" in archive.read("AUDIT-WARNING.txt").decode()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("endpoint", ["/stage-5/download", "/stage-5/review"])
-@pytest.mark.parametrize("failure", ["dynamodb_unreachable", "unexpected_suggestions_error"])
+@pytest.mark.parametrize(
+    "failure", [
+        "repository_initialization", "dynamodb_unreachable", "node_assignment", "unexpected_suggestions_error",
+    ],
+)
 async def test_node_preparation_errors_preserve_existing_download(
     app_client: AsyncClient, temp_storage: UploadStorage, monkeypatch: pytest.MonkeyPatch,
-    endpoint: str, failure: str,
+    caplog: pytest.LogCaptureFixture, endpoint: str, failure: str,
 ) -> None:
     """Given a node preparation error, when downloading, then existing files remain available with a warning."""
-    # Given a completed workflow with a DynamoDB connection failure or an unexpected suggestions error.
+    # Given a completed workflow with failing initialization, database access, node assignment, or suggestions.
     file_id = await upload_content(app_client, create_csv_content([["stage"], ["I"]]), "data.csv")
     meta = temp_storage.load(file_id)
     assert meta is not None
@@ -281,12 +309,18 @@ async def test_node_preparation_errors_preserve_existing_download(
     table = node_table(DataModelVersionReference(TEST_TARGET_SCHEMA, TEST_TARGET_EXTERNAL_VERSION_NUMBER))
     repository = DynamoDbReferenceDataRepository(table)
     monkeypatch.setattr(dependencies, "get_reference_data_repository", lambda: repository)
-    if failure == "dynamodb_unreachable":
+    if failure == "repository_initialization":
+        failing_operation = Mock(side_effect=RuntimeError("Repository initialization failed"))
+        monkeypatch.setattr(dependencies, "get_reference_data_repository", failing_operation)
+    elif failure == "dynamodb_unreachable":
         failing_operation = Mock(side_effect=EndpointConnectionError(endpoint_url="https://dynamodb.example.invalid"))
         monkeypatch.setattr(table, "query", failing_operation)
+    elif failure == "node_assignment":
+        failing_operation = Mock(side_effect=ValueError("Unexpected column-to-node assignment error"))
+        monkeypatch.setattr(auto_model_export, "build_node_csvs", failing_operation)
     else:
         failing_operation = Mock(side_effect=ValueError("Unexpected suggestions preparation error"))
-        monkeypatch.setattr(review_use_cases, "node_suggestions", failing_operation)
+        monkeypatch.setattr(auto_model_export, "node_suggestions", failing_operation)
 
     # When the production endpoint encounters the error while preparing optional node outputs.
     response = await app_client.post(endpoint, json={"file_id": file_id})
@@ -294,20 +328,40 @@ async def test_node_preparation_errors_preserve_existing_download(
     # Then the injected failure occurred and the complete existing files are returned without node outputs.
     assert response.status_code == 200, response.text
     failing_operation.assert_called_once()
+    failure_logs = [
+        record for record in caplog.records
+        if record.getMessage() == "Additional export discarded after generation failure"
+    ]
+    assert len(failure_logs) == 1
+    assert failure_logs[0].exc_info is not None
+    logged_error = failure_logs[0].exc_info[1]
+    assert logged_error is not None
+    while logged_error.__cause__ is not None:
+        logged_error = logged_error.__cause__
+    assert logged_error is failing_operation.side_effect
     archive_bytes = ReviewPackage.read(response).archive if endpoint.endswith("review") else response.content
     with ZipFile(io.BytesIO(archive_bytes)) as archive:
         names = archive.namelist()
         assert archive.testzip() is None
-        assert not any(name.startswith("nodes/") for name in names)
-        assert "node_suggestions.json" not in names
         full_name = next(name for name in names if name.endswith(".csv"))
+        base_name = full_name.removesuffix(".csv")
+        assert sorted(names) == sorted([
+            full_name, f"{base_name}_cde_mapping.json", f"{base_name}_manifest.json", "AUDIT-WARNING.txt",
+        ])
         assert list(csv.reader(io.StringIO(archive.read(full_name).decode()))) == [["stage"], ["I"]]
         mapping_name = next(name for name in names if name.endswith("_cde_mapping.json"))
         assert json.loads(archive.read(mapping_name))["mappings"][0]["cde_key"] == "stage"
         manifest_name = next(name for name in names if name.endswith("_manifest.json"))
         assert json.loads(archive.read(manifest_name))[0]["top_harmonization"] == "I"
         warning = archive.read("AUDIT-WARNING.txt").decode()
-        assert "Node CSV files and node_suggestions.json could not be generated." in warning
+        assert warning == (
+            "Additional export files could not be generated and were omitted. "
+            "For Auto-Model downloads, this includes node CSVs and node_suggestions.json. "
+            "Your complete reviewed dataset and available audit files are included. "
+            "Please refresh the Review page to regenerate the download. "
+            "For the specific cause of error, check the application server logs "
+            "or ask your administrator to check them.\n"
+        )
     if endpoint.endswith("review"):
         assert ReviewPackage.read(response).summary["audit_warning"] == warning.strip()
 
@@ -330,7 +384,7 @@ async def test_node_output_failure_discards_all_node_outputs_and_preserves_exist
     create_manifest_for_file(temp_storage, file_id, meta.saved_path, {0: {"stage": "I"}})
     _save_mapping(file_id)
     _use_dynamodb_nodes(file_id, monkeypatch)
-    serialize = node_download._node_csv
+    serialize = auto_model_export._node_csv
     write = ZipFile.writestr
     written_nodes: list[str] = []
     failures: list[str] = []
@@ -353,7 +407,7 @@ async def test_node_output_failure_discards_all_node_outputs_and_preserves_exist
             written_nodes.append(filename)
         return result
 
-    monkeypatch.setattr(node_download, "_node_csv", serialize_node)
+    monkeypatch.setattr(auto_model_export, "_node_csv", serialize_node)
     monkeypatch.setattr(ZipFile, "writestr", write_member)
 
     # When the production endpoint builds the ZIP and encounters the injected node-output failure.
@@ -367,12 +421,102 @@ async def test_node_output_failure_discards_all_node_outputs_and_preserves_exist
     with ZipFile(io.BytesIO(archive_bytes)) as archive:
         names = archive.namelist()
         assert archive.testzip() is None
-        assert not any(name.startswith("nodes/") for name in names)
-        assert "node_suggestions.json" not in names
         full_name = next(name for name in names if name.endswith(".csv"))
+        base_name = full_name.removesuffix(".csv")
+        assert sorted(names) == sorted([
+            full_name, f"{base_name}_cde_mapping.json", f"{base_name}_manifest.json", "AUDIT-WARNING.txt",
+        ])
         assert list(csv.reader(io.StringIO(archive.read(full_name).decode()))) == [["stage"], ["I"]]
         mapping_name = next(name for name in names if name.endswith("_cde_mapping.json"))
         assert json.loads(archive.read(mapping_name))["mappings"][0]["cde_key"] == "stage"
         manifest_name = next(name for name in names if name.endswith("_manifest.json"))
         assert json.loads(archive.read(manifest_name))[0]["top_harmonization"] == "I"
         assert "could not be generated" in archive.read("AUDIT-WARNING.txt").decode()
+        assert "node CSVs and node_suggestions.json" in archive.read("AUDIT-WARNING.txt").decode()
+        assert "application server logs" in archive.read("AUDIT-WARNING.txt").decode()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", ["/stage-5/download", "/stage-5/review"])
+@pytest.mark.parametrize(
+    ("required_operation", "retry_result"),
+    [("_tabular_bytes", b"stage\nI\n"), ("_manifest_to_json", "[]")],
+)
+async def test_required_output_failure_does_not_trigger_optional_export_fallback(
+    app_client: AsyncClient, temp_storage: UploadStorage, monkeypatch: pytest.MonkeyPatch,
+    endpoint: str, required_operation: str, retry_result: bytes | str,
+) -> None:
+    """A failure in a standard file must remain a failed request rather than an optional-export recovery."""
+    # Given complete standard inputs and a required operation that would succeed if incorrectly retried.
+    file_id = await upload_content(app_client, create_csv_content([["stage"], ["I"]]), "data.csv")
+    meta = temp_storage.load(file_id)
+    assert meta is not None
+    path = create_harmonized_csv(temp_storage, file_id, meta.saved_path, {})
+    store_test_completed_harmonization(temp_storage, file_id, path)
+    create_manifest_for_file(temp_storage, file_id, meta.saved_path, {0: {"stage": "I"}})
+    _save_mapping(file_id)
+    exporter = Mock(return_value=(ExportFile("reports/review.txt", b"Report"),))
+    monkeypatch.setattr(dependencies, "get_additional_exporter", lambda: exporter)
+    required_output = Mock(side_effect=[OSError("Required standard output failed"), retry_result])
+    monkeypatch.setattr(f"src.stage_5_review_summary.use_cases.{required_operation}", required_output)
+    app_transport = app_client._transport
+    assert isinstance(app_transport, ASGITransport)
+    transport = ASGITransport(app=app_transport.app, raise_app_exceptions=False)
+
+    # When the production endpoint encounters the required-file failure while building its response.
+    async with AsyncClient(transport=transport, base_url=app_client.base_url, headers=app_client.headers) as client:
+        response = await client.post(endpoint, json={"file_id": file_id})
+
+    # Then the request fails without retrying the required operation or returning a fallback ZIP.
+    assert response.status_code == 500, response.text
+    assert response.json() == {"detail": "We couldn't process this request. Please try again."}
+    required_output.assert_called_once()
+    if required_operation == "_tabular_bytes":
+        exporter.assert_not_called()
+    else:
+        exporter.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", ["/stage-5/download", "/stage-5/review"])
+async def test_download_packages_generic_export_files_without_reference_reads(
+    app_client: AsyncClient, temp_storage: UploadStorage, monkeypatch: pytest.MonkeyPatch, endpoint: str,
+) -> None:
+    """Given a generic exporter, when downloading, then Stage 5 packages its files without knowing their purpose."""
+    # Given completed reviewed data and an exporter unrelated to Auto-Model or node relationships.
+    file_id = await upload_content(app_client, create_csv_content([["stage"], ["I"]]), "data.csv")
+    meta = temp_storage.load(file_id)
+    assert meta is not None
+    path = create_harmonized_csv(temp_storage, file_id, meta.saved_path, {})
+    _select_node_mappings(file_id)
+    store_test_completed_harmonization(temp_storage, file_id, path)
+    create_manifest_for_file(temp_storage, file_id, meta.saved_path, {0: {"stage": "I"}})
+    _save_mapping(file_id)
+    contexts: list[ExportContext] = []
+
+    def export_report(context: ExportContext) -> tuple[ExportFile, ...]:
+        """Record the export context and return a client-specific report."""
+        contexts.append(context)
+        return (ExportFile("reports/review.txt", b"Department report"),)
+
+    monkeypatch.setattr(dependencies, "get_additional_exporter", lambda: export_report)
+    repository_factory = Mock(side_effect=AssertionError("Generic export must not read Auto-Model"))
+    monkeypatch.setattr(dependencies, "get_reference_data_repository", repository_factory)
+
+    # When either production endpoint generates the final package.
+    response = await app_client.post(endpoint, json={"file_id": file_id})
+
+    # Then generic files accompany the unchanged standard download without Auto-Model calls or outputs.
+    assert response.status_code == 200, response.text
+    repository_factory.assert_not_called()
+    assert len(contexts) == 1
+    assert contexts[0].reviewed_dataset.rows == [["I"]]
+    assert contexts[0].column_mappings.mappings[column_key_from_string("col_0000")] == "stage"
+    archive_bytes = ReviewPackage.read(response).archive if endpoint.endswith("review") else response.content
+    with ZipFile(io.BytesIO(archive_bytes)) as archive:
+        full_name = next(name for name in archive.namelist() if name.endswith(".csv"))
+        base_name = full_name.removesuffix(".csv")
+        assert sorted(archive.namelist()) == sorted([
+            full_name, f"{base_name}_cde_mapping.json", f"{base_name}_manifest.json", "reports/review.txt",
+        ])
+        assert archive.read("reports/review.txt") == b"Department report"

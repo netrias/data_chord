@@ -61,6 +61,18 @@ A complete ZIP includes three files:
 - a JSON representation of the harmonization manifest;
 - the CDE column-mapping audit document.
 
+When the Auto-Model exporter is enabled, the ZIP also includes suggested node
+CSVs under `nodes/` and `node_suggestions.json`. The node CSVs preserve reviewed
+values and output headers, add a first `type` column with the node name, and
+include shared CDE columns in every applicable node. The suggestions document
+lists unassigned source columns and shared CDEs with source names and
+node-specific CDE descriptions. Assignments require review against the dataset
+context. Standard downloads and demos do not include these optional files.
+
+If optional export generation fails, the ZIP contains the standard files and
+`AUDIT-WARNING.txt`, with no partial additional outputs. Refresh the Review page
+to regenerate the package; Download alone saves the already cached ZIP.
+
 ## Implementation in one paragraph
 
 Data Chord is a FastAPI application with server-rendered Jinja pages and small
